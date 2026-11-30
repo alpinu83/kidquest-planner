@@ -1,6 +1,6 @@
 import { html, useState, useEffect, useMemo, Icon, Emo, Ring, Bar, Modal, toast, SyncBadge, Empty, Subj, Reward, TalentPill, Seg, usePhone } from './core.js';
 import { TalkView, WhoAmIParent, Avatar, PushPanel } from './talk.js';
-import { getMe, setMe, isParentId, unreadCount, memberInfo, PARENTS, PARENT_AVATARS, memberIds, pushDevices, deviceId } from '../members.js';
+import { getMe, setMe, isParentId, unreadCount, memberInfo, PARENTS, PARENT_AVATARS, memberIds, pushDevices, deviceId, setPushMember, testPushTo } from '../members.js';
 import { PetStage, petDisplayName } from './pet.js';
 import { TaskList, DateNav } from './missions.js';
 import { WeekGrid } from './kid.js';
@@ -589,17 +589,24 @@ function ReportAdmin({ kid }) {
 }
 
 // ---------- 알림 받는 기기 ----------
+const PUSH_WHO = [['dad', '아빠'], ['mom', '엄마'], ['bella', 'Bella'], ['wanny', 'Wanny']];
 function TalkPushSettings() {
   const devs = pushDevices();
   const me = parentMeForSettings();
+  const has = (m) => devs.some((d) => d.member === m);
+  const missing = ['dad', 'mom', ...memberIds().filter((m) => !isParentId(m))].filter((m, i, a) => a.indexOf(m) === i && !has(m));
   return html`<div class="stack" style="gap:8px">
-    <div class="label">알림 받는 기기 (가족톡 · 내일 날씨)</div>
+    <div class="label">알림 받는 기기 (가족톡 · 내일 날씨 · 저녁 숙제 알림 · 주간 리포트)</div>
     <${PushPanel} me=${me} compact=${true} />
+    ${!has('dad') && !has('mom') && html`<div class="tip small" style="background:var(--bad-soft)"><div><b>부모님 기기가 등록돼 있지 않아요.</b> 저녁 숙제 현황과 일요일 주간 리포트는 아빠·엄마로 등록된 기기에만 가요. 부모님 폰의 KidQuest 앱(홈 화면)에서 위 버튼을 누르거나, 아래 목록에서 받는 사람을 아빠/엄마로 바꿔 주세요.</div></div>`}
+    ${missing.length > 0 && html`<div class="tiny muted">알림 받는 기기가 없는 가족: ${missing.map((m) => memberInfo(m).name).join(', ')}</div>`}
     ${devs.length === 0 ? html`<div class="tiny muted">아직 알림을 켠 기기가 없어요. 각자 기기의 가족톡 화면 종 버튼에서 켤 수 있어요.</div>`
       : devs.map((d) => html`<div class="list-row" key=${d.id}>
         <${Avatar} id=${d.member} size=${32} />
-        <div class="grow"><b class="small">${memberInfo(d.member).name}</b> <span class="tiny muted">· ${d.ua || '기기'}${d.id === deviceId() ? ' · 이 기기' : ''}</span><div class="tiny muted">${d.ts ? shortDate(new Date(d.ts).toISOString().slice(0, 10)) + ' 등록' : ''}</div></div>
-        <button class="icon-btn sm" title="알림 끄기" onClick=${() => db.remove(`pushSubs/${d.id}`)}><${Icon} name="trash-2" size=${14} /></button>
+        <div class="grow"><b class="small">${d.ua || '기기'}</b><span class="tiny muted">${d.id === deviceId() ? ' · 이 기기' : ''}</span><div class="tiny muted">${d.ts ? shortDate(new Date(d.ts).toISOString().slice(0, 10)) + ' 변경' : ''} · 끝자리 ${d.id.slice(-4)}</div></div>
+        <select class="select" style="width:auto;height:36px;font-size:16px" value=${d.member} onChange=${(e) => { setPushMember(d.id, e.target.value); toast(`이 기기 알림을 ${memberInfo(e.target.value).name}(으)로 보내요`, 'Speech balloon'); }}>${PUSH_WHO.map(([v, n]) => html`<option value=${v}>${n}</option>`)}</select>
+        <button class="btn sm" title="테스트 알림" onClick=${async () => { const r = await testPushTo(d.id); toast(r && r.sent ? '테스트 알림을 보냈어요' : '보내지 못했어요 (기기 알림이 꺼졌을 수 있어요)', 'Speech balloon'); }}><${Icon} name="bell" size=${14} />테스트</button>
+        <button class="icon-btn sm" title="목록에서 지우기" onClick=${() => db.remove(`pushSubs/${d.id}`)}><${Icon} name="trash-2" size=${14} /></button>
       </div>`)}
   </div>`;
 }
