@@ -145,7 +145,8 @@ export async function enablePush(member) {
     return { ok: true };
   } catch (e) { return { ok: false, reason: 'error', msg: String(e && e.message || e) }; }
 }
-// 이 기기의 사용자(나)가 바뀌었거나 구독 주소가 바뀌었으면 갱신
+// 구독 주소가 바뀌었으면 갱신. 알림 받는 사람(member)은 바꾸지 않음
+// (예전에는 화면에서 다른 아이로 들어가기만 해도 이 기기의 알림 주인이 그 아이로 바뀌어서, 부모님 폰 알림이 아이에게 넘어갔음)
 export async function syncPush(member) {
   try {
     if (!member || !pushSupported() || Notification.permission !== 'granted' || !db.getFamily()) return;
@@ -153,8 +154,16 @@ export async function syncPush(member) {
     const sub = await reg.pushManager.getSubscription();
     if (!sub) return;
     const cur = ((db.getState().pushSubs) || {})[deviceId()];
-    if (!cur || cur.endpoint !== sub.endpoint || cur.member !== member) saveSub(member, sub);
+    if (!cur) saveSub(member, sub);
+    else if (cur.endpoint !== sub.endpoint) saveSub(cur.member || member, sub);
   } catch (_) {}
+}
+// 부모님 설정에서 기기별 알림 받는 사람 바꾸기
+export function setPushMember(devId, member) {
+  db.update(`pushSubs/${devId}`, { member, ts: Date.now() });
+}
+export async function testPushTo(devId) {
+  try { const r = await post({ kind: 'test', deviceId: devId }); return await r.json(); } catch (e) { return { error: String(e) }; }
 }
 export async function disablePush() {
   try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (_) {}
