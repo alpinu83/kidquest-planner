@@ -2,7 +2,6 @@ import { html, useState, useEffect, useRef, Icon, Emo, Ring, Bar, Modal, toast, 
 import { PetStage, EvolutionOverlay, EvolutionLine, MoodBadge, petDisplayName } from './pet.js';
 import { TaskList, DateNav, CreativeCards, MissionModal } from './missions.js';
 import { VerseCard, VerseModal } from './bible.js';
-import { MathPlanTable, hasMathPlan } from './mathPlan.js';
 import { VocabTab } from './vocab.js';
 import { TalkView, Avatar } from './talk.js';
 import { PetWorld, worldUsage } from './world.js';
@@ -207,15 +206,12 @@ function MissionsTab({ kid }) {
   const [date, setDate] = useState(todayKey(0));
   const [mission, setMission] = useState(null);
   const [panel, setPanel] = useState('tasks');
-  const [view, setView] = useState('daily');
   const [verseOpen, setVerseOpen] = useState(false);
-  const showMath = hasMathPlan(kid);
   const picks = M.creativePicks(kid, date);
   const day = (kid.creative || {})[date] || {};
   const allDone = picks.every((m) => M.creativeDone(kid, date, m.id));
   const isToday = date === todayKey(0);
   const tasks = M.tasksFor(kid, date);
-  const pickDate = (d) => { setDate(d); setPanel('tasks'); setView('daily'); };
   const tasksCard = html`<section class="card fill">
     <div class="card-h"><${Emo} name="Books" size=${28} /><div class="grow"><h2>숙제 · 할 일</h2><div class="muted small">완료 체크하면 달란트 획득</div></div></div>
     <div class="card-body"><${TaskList} kid=${kid} date=${date} /></div>
@@ -226,26 +222,11 @@ function MissionsTab({ kid }) {
     <div class="card-body"><${CreativeCards} kid=${kid} date=${date} small=${true} onOpen=${setMission} /></div>
   </section>`;
   const verseCard = html`<${VerseCard} kid=${kid} date=${date} onOpen=${() => setVerseOpen(true)} />`;
-  const mathCard = html`<${MathPlanTable} kid=${kid} onPickDate=${pickDate} />`;
-  const phoneTabs = [
-    { id: 'tasks', label: `숙제 ${tasks.filter((t) => t.done).length}/${tasks.length}` },
-    { id: 'creative', label: '창의' },
-    { id: 'verse', label: M.verseDone(kid, date) ? '말씀 ✓' : '말씀' },
-    ...(showMath ? [{ id: 'math', label: '수학표' }] : [])
-  ];
-  const isMathOpen = showMath && (phone ? panel === 'math' : view === 'math');
   return html`<div class="fit fade-in" style="display:flex;flex-direction:column;gap:12px">
-    <div class="row between wrap">
-      ${!isMathOpen && html`<${DateNav} date=${date} setDate=${setDate} />`}
-      ${phone
-        ? html`<${Seg} items=${phoneTabs} value=${panel} onChange=${setPanel} cls=${isMathOpen ? 'block' : ''} />`
-        : (showMath && html`<${Seg} items=${[{ id: 'daily', label: '오늘 미션' }, { id: 'math', label: '수학표' }]} value=${view} onChange=${setView} />`)}
-    </div>
-    ${phone
-      ? html`<div class="panel">${panel === 'tasks' ? tasksCard : panel === 'creative' ? creativeCard : panel === 'math' && showMath ? mathCard : verseCard}</div>`
-      : (isMathOpen
-        ? html`<div class="panel">${mathCard}</div>`
-        : html`<div class="grid g-2 fill-row">${tasksCard}<div class="mis-right">${creativeCard}${verseCard}</div></div>`)}
+    <div class="row between wrap"><${DateNav} date=${date} setDate=${setDate} />
+      ${phone && html`<${Seg} items=${[{ id: 'tasks', label: `숙제 ${tasks.filter((t) => t.done).length}/${tasks.length}` }, { id: 'creative', label: '창의' }, { id: 'verse', label: M.verseDone(kid, date) ? '말씀 ✓' : '말씀' }]} value=${panel} onChange=${setPanel} />`}</div>
+    ${phone ? html`<div class="panel">${panel === 'tasks' ? tasksCard : panel === 'creative' ? creativeCard : verseCard}</div>`
+      : html`<div class="grid g-2 fill-row">${tasksCard}<div class="mis-right">${creativeCard}${verseCard}</div></div>`}
     ${verseOpen && html`<${VerseModal} kid=${kid} date=${date} onClose=${() => setVerseOpen(false)} />`}
     ${mission && html`<${MissionModal} kid=${kid} date=${date} mission=${mission} onClose=${() => setMission(null)} />`}
   </div>`;
