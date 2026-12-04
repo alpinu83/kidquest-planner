@@ -8,7 +8,8 @@ import * as SP from '../speech.js';
 import { SpeakTrainer } from './speak.js';
 
 export function TaskList({ kid, date, editable = false, compact = false, allowKidAdd = false }) {
-  const tasks = M.tasksFor(kid, date);
+  // 지난 날짜를 열어도 반복 할 일(구몬·QT 등)이 보이게 (부모님이 나중에 체크할 수 있도록)
+  const tasks = M.tasksFor(kid, date, true);
   const [adding, setAdding] = useState('');
   const isToday = date === todayKey(0);
   const run = M.runningTimer(kid);
