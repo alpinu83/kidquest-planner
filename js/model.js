@@ -61,7 +61,7 @@ export function petMood(pet) {
   return 'hungry';
 }
 
-// ---------- 수학 먼저! (그날 수학 숙제를 다 해야 게임·펫 간식·펫 월드 사용) ----------
+// ---------- 수학 먼저! (그날 수학 숙제를 다 해야 펫 간식·펫 월드 사용 · 영단어 아레나는 공부라서 제외) ----------
 // 부모 설정: kids/{아이}/limits/mathGate (false면 끔, 기본 켜짐) · limits/mathPass = 날짜 (그날만 허용)
 export function mathGate(kid, date = todayKey(0)) {
   const lim = (kid && kid.limits) || {};
@@ -435,7 +435,6 @@ export function finishDailyVocab(kidId, correct, total) {
 }
 export function finishGame(kidId, gameName, score) {
   const kid = getKid(kidId);
-  if (mathGate(kid).locked) return 0;
   const today = todayKey(0);
   const day = ((kid.vocab || {}).days || {})[today] || {};
   const games = day.games || 0;
