@@ -284,7 +284,7 @@ function PetRoom({ kid, openWorld }) {
     </section>`;
   const shopCard = html`<section class="card fill">
         <div class="card-h"><${Emo} name="Shortcake" size=${28} /><div class="grow"><h2>먹이 상점</h2><div class="muted small">달란트로 먹이를 주면 펫이 자라요</div></div></div>
-        ${M.mathGate(kid).locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학 먼저!</b> 오늘 수학 숙제를 끝내면 간식을 줄 수 있어요.</div></div>`}
+        ${M.mathGate(kid).locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학·구몬 먼저!</b> 오늘 수학·구몬 숙제를 끝내면 간식을 줄 수 있어요.</div></div>`}
         <div class="card-body"><div class="food-grid">
           ${FOODS.map((f) => html`<button key=${f.id} class=${'food ' + (bal < f.cost ? 'locked' : '')} onClick=${(e) => feed(f, e)}>
             ${pet.species.fav === f.id && html`<span class="fav badge bad" title="최애 간식">♥</span>`}
