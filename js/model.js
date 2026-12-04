@@ -66,11 +66,12 @@ export function petMood(pet) {
 export function mathGate(kid, date = todayKey(0)) {
   const lim = (kid && kid.limits) || {};
   if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], total: 0 };
-  const list = tasksFor(kid, date).filter((t) => t.subject === '수학' && !(t.dueDate && t.dueDate > date));
+  // 수학 숙제 + 구몬(수학·중국어 등 모든 구몬)
+  const list = tasksFor(kid, date).filter((t) => (t.subject === '수학' || /구몬/.test(String(t.title || ''))) && !(t.dueDate && t.dueDate > date));
   const left = list.filter((t) => !t.done);
   return { locked: left.length > 0, left, total: list.length };
 }
-export const mathGateMsg = (g, doWhat) => `오늘 수학 숙제 ${g.left.length}개를 끝내면 ${doWhat}`;
+export const mathGateMsg = (g, doWhat) => `오늘 수학·구몬 숙제 ${g.left.length}개를 끝내면 ${doWhat}`;
 
 export function feedPet(kidId, foodId) {
   const kid = getKid(kidId);
