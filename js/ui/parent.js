@@ -467,6 +467,8 @@ function SettingsAdmin({ kids }) {
           <select class="select" style="width:auto;height:36px" value=${k.profile.colorId} onChange=${(e) => db.set(`kids/${k.id}/profile/colorId`, e.target.value)}>${KID_COLORS.map((c) => html`<option value=${c.id}>${c.name}</option>`)}</select></div>`)}
         <div class="label" style="margin-top:10px">펫 월드 하루 이용 시간 <span class="tiny muted">· 다 쓰면 그날은 펫 월드가 잠겨요</span></div>
         ${kids.map((k) => html`<${WorldLimitRow} key=${'wl' + k.id} kid=${k} />`)}
+        <div class="label" style="margin-top:10px">수학 먼저! <span class="tiny muted">· 그날 수학 숙제를 다 해야 게임·펫 간식·펫 월드를 쓸 수 있어요</span></div>
+        ${kids.map((k) => html`<${MathGateRow} key=${'mg' + k.id} kid=${k} />`)}
         <hr class="sep" />
         <div class="row wrap">
           <button class="btn" onClick=${() => { const blob = new Blob([JSON.stringify(db.getState(), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `kidquest-backup-${todayKey(0)}.json`; a.click(); }}><${Icon} name="download" size=${18} />JSON 백업</button>
@@ -634,6 +636,21 @@ function ILEAdmin({ kid }) {
   </section>`;
 }
 
+function MathGateRow({ kid }) {
+  const day = todayKey(0);
+  const lim = kid.limits || {};
+  const on = lim.mathGate !== false;
+  const g = M.mathGate({ ...kid, limits: { ...lim, mathPass: null, mathGate: true } }, day);
+  const passed = lim.mathPass === day;
+  return html`<div class="list-row" style="flex-wrap:wrap">
+    <b style="min-width:64px">${kid.profile.name}</b>
+    <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/mathGate`, e.target.checked)} />켜기</label>
+    <span class="grow"></span>
+    ${on && g.locked && !passed && html`<button class="btn sm" onClick=${() => { db.set(`kids/${kid.id}/limits/mathPass`, day); toast(`${kid.profile.name}: 오늘만 게임·펫을 열어 줬어요`, 'Wrapped gift'); }}>오늘만 풀어 주기</button>`}
+    ${passed && html`<button class="btn sm" onClick=${() => db.set(`kids/${kid.id}/limits/mathPass`, null)}>다시 잠그기</button>`}
+    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 ? '오늘 수학 숙제 없음 · 열림' : g.locked ? (passed ? `오늘만 허용 중 · 수학 ${g.left.length}개 남음` : `잠김 · 수학 ${g.left.length}/${g.total}개 남음`) : '오늘 수학 완료 · 열림'}</div>
+  </div>`;
+}
 function WorldLimitRow({ kid }) {
   const [v, setV] = useState(String(worldLimitMin(kid)));
   const u = worldUsage(kid);

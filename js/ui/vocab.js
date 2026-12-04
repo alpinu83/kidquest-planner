@@ -21,7 +21,9 @@ export function VocabTab({ kid }) {
   const sci = SC.activeTest(kid.id);
   const [sciRun, setSciRun] = useState(null);
   const [scope, setScope] = useState(lesson && I.dDay(lesson) >= 0 ? 'ile' : 'level');
-  const startGame = (id) => { POOL = scope === 'ile' && lesson ? I.gamePool(lesson) : null; setMode(id); };
+  const gate = M.mathGate(kid);
+  const startGame = (id) => {
+    if (gate.locked) { sfx('bad'); return toast(M.mathGateMsg(gate, '게임을 할 수 있어요'), 'Locked', 3000); } POOL = scope === 'ile' && lesson ? I.gamePool(lesson) : null; setMode(id); };
   if (sciRun && sci) return html`<${SciRunner} kid=${kid} test=${sci} run=${sciRun} onExit=${() => setSciRun(null)} />`;
   if (ileRun && lesson) return html`<${ILERunner} kid=${kid} lesson=${lesson} run=${ileRun} onExit=${() => setIleRun(null)} />`; // null | 'daily' | 'speed' | 'memory' | 'spell' | 'sentence' | 'book'
   const vs = M.vocabStats(kid);
@@ -69,7 +71,8 @@ export function VocabTab({ kid }) {
       </section>
     </div>
     ${lesson && html`<div class="row wrap"><span class="small bold">게임 단어 범위</span><div class="seg"><button class=${scope === 'ile' ? 'on' : ''} onClick=${() => setScope('ile')}>학원 Lesson ${lesson.lesson}</button><button class=${scope === 'level' ? 'on' : ''} onClick=${() => setScope('level')}>내 레벨 단어</button></div></div>`}
-    <div class="grid g-4">
+    ${gate.locked && html`<div class="tip" style="background:#FEF3C7"><${Emo} name="Locked" size=${26} /><div><b>수학 먼저!</b> 오늘 수학 숙제 ${gate.left.length}개(${gate.left.map((t) => t.title).slice(0, 2).join(', ')}${gate.left.length > 2 ? ' 등' : ''})를 끝내면 게임이 열려요. 오늘의 단어·학원 시험 대비는 지금도 할 수 있어요.</div></div>`}
+    <div class="grid g-4" style=${gate.locked ? 'opacity:.45' : ''}>
       ${games.map((g) => html`<button key=${g.id} class="game-card" onClick=${() => startGame(g.id)}><${Emo} name=${g.e} size=${52} /><div><h4>${g.name}</h4><div class="small muted">${g.desc}</div></div></button>`)}
     </div>
   </div>`;

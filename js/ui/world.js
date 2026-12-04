@@ -984,7 +984,8 @@ export function PetWorld({ kid, onBack }) {
   if (base.current === null) base.current = u.used;
   const used = Math.max(u.used, base.current + elapsed.current);
   const left = Math.max(0, u.limit - used);
-  const locked = left <= 0;
+  const gate = M.mathGate(kid);
+  const locked = left <= 0 || gate.locked;
 
   function flush() {
     const total = Math.max(worldUsage(M.getKid(kid.id) || kid, day).used, base.current + elapsed.current);
@@ -1014,6 +1015,17 @@ export function PetWorld({ kid, onBack }) {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', onPageHide); if (elapsed.current > 0) flush(); };
   }, [locked]);
 
+  if (gate.locked) {
+    return html`<div class="pw fade-in" style="display:grid;place-items:center;background:linear-gradient(160deg,#1E3A8A,#0EA5E9)">
+      <div style="text-align:center;color:#fff;padding:24px;max-width:440px">
+        <img src=${E('Locked')} width="96" height="96" alt="" />
+        <h2 style="font-size:24px;font-weight:900;margin-top:10px">수학 먼저 끝내고 놀러 와요!</h2>
+        <p style="opacity:.9;margin-top:8px">오늘 수학 숙제 ${gate.left.length}개가 남았어요.</p>
+        <p style="opacity:.8;font-size:14px;margin-top:4px">${gate.left.map((t) => t.title).slice(0, 3).join(' · ')}</p>
+        <button class="btn gold lg" style="margin-top:16px" onClick=${onBack}>내 펫으로 돌아가기</button>
+      </div>
+    </div>`;
+  }
   if (locked) {
     return html`<div class="pw fade-in" style="display:grid;place-items:center;background:linear-gradient(160deg,#1E1B4B,#4C1D95)">
       <div style="text-align:center;color:#fff;padding:24px;max-width:420px">
