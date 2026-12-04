@@ -61,9 +61,21 @@ export function petMood(pet) {
   return 'hungry';
 }
 
+// ---------- 수학 먼저! (그날 수학 숙제를 다 해야 게임·펫 간식·펫 월드 사용) ----------
+// 부모 설정: kids/{아이}/limits/mathGate (false면 끔, 기본 켜짐) · limits/mathPass = 날짜 (그날만 허용)
+export function mathGate(kid, date = todayKey(0)) {
+  const lim = (kid && kid.limits) || {};
+  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], total: 0 };
+  const list = tasksFor(kid, date).filter((t) => t.subject === '수학' && !(t.dueDate && t.dueDate > date));
+  const left = list.filter((t) => !t.done);
+  return { locked: left.length > 0, left, total: list.length };
+}
+export const mathGateMsg = (g, doWhat) => `오늘 수학 숙제 ${g.left.length}개를 끝내면 ${doWhat}`;
+
 export function feedPet(kidId, foodId) {
   const kid = getKid(kidId);
   if (!kid) return { ok: false, msg: '먹이를 찾을 수 없어요.' };
+  { const g = mathGate(kid); if (g.locked) return { ok: false, msg: mathGateMsg(g, '간식을 줄 수 있어요') }; }
   const pet = activePet(kid);
   const food = FOODS.find((f) => f.id === foodId);
   if (!kid || !pet || !food) return { ok: false, msg: '먹이를 찾을 수 없어요.' };
@@ -423,6 +435,7 @@ export function finishDailyVocab(kidId, correct, total) {
 }
 export function finishGame(kidId, gameName, score) {
   const kid = getKid(kidId);
+  if (mathGate(kid).locked) return 0;
   const today = todayKey(0);
   const day = ((kid.vocab || {}).days || {})[today] || {};
   const games = day.games || 0;
