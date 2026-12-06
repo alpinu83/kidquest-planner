@@ -38,7 +38,8 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
   function toggle(t) {
     if (!editable && date > todayKey(0)) return toast('미래의 숙제는 그날 체크할 수 있어요', 'Spiral calendar');
     // 그저께 이전 숙제는 아이 화면에서 바꿀 수 없음 (지난 날짜 몰아서 체크하기 방지 · 어제 것은 가능)
-    if (!editable && date < todayKey(-1)) return toast('지난 숙제는 부모님께 말씀드려 주세요', 'Thinking face');
+    // 단, 이번 주에 밀린 수학·구몬은 스스로 따라잡을 수 있게 허용
+    if (!editable && date < todayKey(-1) && !(M.isGateTask(t) && date >= M.weekStart())) return toast('지난 숙제는 부모님께 말씀드려 주세요', 'Thinking face');
     // 공부 할 일은 타이머로 최소 2분 이상 공부해야 완료 가능 (아이 화면)
     if (!editable && !t.done && M.isStudyTask(t) && M.timerElapsed(M.timerOf(kid, date, t.id)) < M.MIN_STUDY_SEC) {
       sfx('bad'); vibrate(30);

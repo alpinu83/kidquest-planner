@@ -464,10 +464,11 @@ function SettingsAdmin({ kids }) {
         <div class="label" style="margin-top:6px">아이 프로필 <span class="tiny muted">· 가족톡 사진은 지금 키우는 펫이에요</span></div>
         ${kids.map((k) => html`<div class="list-row" key=${k.id}><b class="grow">${k.profile.name}</b>
           <select class="select" style="width:auto;height:36px" value=${k.profile.grade} onChange=${(e) => db.set(`kids/${k.id}/profile/grade`, Number(e.target.value))}>${[1, 2, 3, 4, 5, 6].map((g) => html`<option value=${g}>${g}학년</option>`)}</select>
-          <select class="select" style="width:auto;height:36px" value=${k.profile.colorId} onChange=${(e) => db.set(`kids/${k.id}/profile/colorId`, e.target.value)}>${KID_COLORS.map((c) => html`<option value=${c.id}>${c.name}</option>`)}</select></div>`)}
+          <select class="select" style="width:auto;height:36px" value=${k.profile.colorId} onChange=${(e) => db.set(`kids/${k.id}/profile/colorId`, e.target.value)}>${KID_COLORS.map((c) => html`<option value=${c.id}>${c.name}</option>`)}</select>
+          ${M.kidLock(k) ? html`<span class="badge good">🔒 비밀번호 있음</span><button class="btn sm" onClick=${() => { if (confirm(`${k.profile.name}의 비밀번호를 지울까요? (잊어버렸을 때) 아이가 다시 정할 수 있어요.`)) { M.clearKidPin(k.id); toast(`${k.profile.name} 비밀번호를 지웠어요`, 'Locked'); } }}>초기화</button>` : html`<span class="badge">비밀번호 없음</span>`}</div>`)}
         <div class="label" style="margin-top:10px">펫 월드 하루 이용 시간 <span class="tiny muted">· 다 쓰면 그날은 펫 월드가 잠겨요</span></div>
         ${kids.map((k) => html`<${WorldLimitRow} key=${'wl' + k.id} kid=${k} />`)}
-        <div class="label" style="margin-top:10px">수학·구몬 먼저! <span class="tiny muted">· 그날 수학 숙제와 구몬을 다 해야 펫 간식·펫 월드를 쓸 수 있어요 (영단어 아레나는 공부라 항상 열림)</span></div>
+        <div class="label" style="margin-top:10px">수학·구몬 먼저! <span class="tiny muted">· 이번 주(월~오늘) 수학 숙제와 구몬을 다 해야 펫 간식·펫 월드를 쓸 수 있어요. 주말에도 주중에 밀린 게 있으면 잠겨요 (영단어 아레나는 항상 열림)</span></div>
         ${kids.map((k) => html`<${MathGateRow} key=${'mg' + k.id} kid=${k} />`)}
         <hr class="sep" />
         <div class="row wrap">
@@ -648,7 +649,7 @@ function MathGateRow({ kid }) {
     <span class="grow"></span>
     ${on && g.locked && !passed && html`<button class="btn sm" onClick=${() => { db.set(`kids/${kid.id}/limits/mathPass`, day); toast(`${kid.profile.name}: 오늘만 펫 간식·펫 월드를 열어 줬어요`, 'Wrapped gift'); }}>오늘만 풀어 주기</button>`}
     ${passed && html`<button class="btn sm" onClick=${() => db.set(`kids/${kid.id}/limits/mathPass`, null)}>다시 잠그기</button>`}
-    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 ? '오늘 수학·구몬 없음 · 열림' : g.locked ? (passed ? `오늘만 허용 중 · 수학·구몬 ${g.left.length}개 남음` : `잠김 · 수학·구몬 ${g.left.length}/${g.total}개 남음 (${g.left.map((t) => t.title).slice(0, 3).join(', ')})`) : '오늘 수학·구몬 완료 · 열림'}</div>
+    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 ? '이번 주 수학·구몬 없음 · 열림' : g.locked ? (passed ? `오늘만 허용 중 · 수학·구몬 ${g.left.length}개 남음` : `잠김 · 이번 주 수학·구몬 ${g.left.length}/${g.total}개 남음${g.overdue.length ? ` (밀린 것 ${g.overdue.length}개)` : ''} · ${g.left.map((t) => M.gateLabel(t)).slice(0, 3).join(', ')}`) : '이번 주 수학·구몬 모두 완료 · 열림'}</div>
   </div>`;
 }
 function WorldLimitRow({ kid }) {

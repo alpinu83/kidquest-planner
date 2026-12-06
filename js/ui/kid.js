@@ -5,6 +5,7 @@ import { VerseCard, VerseModal } from './bible.js';
 import { VocabTab } from './vocab.js';
 import { TalkView, Avatar } from './talk.js';
 import { PetWorld, worldUsage } from './world.js';
+import { KidPinSetModal } from './kidlock.js';
 import * as M from '../model.js';
 import { unreadCount } from '../members.js';
 import { FOODS } from '../../data/shop.js';
@@ -28,6 +29,7 @@ export function kidTheme(kid) {
 }
 
 export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
+  const [pinSet, setPinSet] = useState(false);
   const kid = M.getKid(kidId);
   if (!kid) return html`<div class="picker"><${Empty} title="프로필을 찾을 수 없어요" /></div>`;
   const pet = M.activePet(kid);
@@ -54,6 +56,7 @@ export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
         </button>`;
       })}
       <div class="sidebar-foot">
+        <button class="nav-item" onClick=${() => setPinSet(true)}><${Icon} name="lock" />${M.kidLock(kid) ? '내 비밀번호 바꾸기' : '내 비밀번호 만들기'}</button>
         <button class="nav-item" onClick=${onParent}><${Icon} name="shield-check" />부모 관리</button>
         <div class="corner-mini"><${SyncBadge} /></div>
       </div>
@@ -67,6 +70,7 @@ export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
         </div>
         ${streak > 0 && html`<span class="pill-streak num" title="연속 달성"><${Emo} name="Fire" size=${26} />${streak}일</span>`}
         <${TalentPill} value=${bal} />
+        <button class="only-phone icon-btn" aria-label="내 비밀번호" onClick=${() => setPinSet(true)}><${Icon} name="lock" size=${18} /></button>
       </header>
       <div class=${'page' + (tab === 'talk' ? ' no-pad' : '')}>
         ${tab === 'home' && html`<${Home} kid=${kid} pet=${pet} setTab=${setTab} />`}
@@ -78,6 +82,7 @@ export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
         ${tab === 'talk' && html`<${TalkView} me=${kidId} />`}
       </div>
     </main>
+    ${pinSet && html`<${KidPinSetModal} kid=${kid} onClose=${() => setPinSet(false)} />`}
     <nav class="tabbar">
       ${TABS.map((t) => {
         const b = badgeFor(t.id);
@@ -222,7 +227,10 @@ function MissionsTab({ kid }) {
     <div class="card-body"><${CreativeCards} kid=${kid} date=${date} small=${true} onOpen=${setMission} /></div>
   </section>`;
   const verseCard = html`<${VerseCard} kid=${kid} date=${date} onOpen=${() => setVerseOpen(true)} />`;
+  const gate = M.mathGate(kid);
+  const overdueDates = [...new Set((gate.overdue || []).map((t) => t.date))].sort();
   return html`<div class="fit fade-in" style="display:flex;flex-direction:column;gap:12px">
+    ${overdueDates.length > 0 && html`<div class="tip small" style="background:#FEF3C7;flex-wrap:wrap"><${Emo} name="Locked" size=${22} /><div class="grow"><b>이번 주 밀린 수학·구몬 ${gate.overdue.length}개</b> · 다 해야 펫 간식·펫 월드가 열려요</div>${overdueDates.map((d) => html`<button key=${d} class=${'btn sm' + (d === date ? ' primary' : '')} onClick=${() => setDate(d)}>${Number(d.slice(5, 7))}/${Number(d.slice(8))}(${DAY_NAMES[dowOf(d)]}) ${gate.overdue.filter((t) => t.date === d).length}개</button>`)}${date !== todayKey(0) && html`<button class="btn sm" onClick=${() => setDate(todayKey(0))}>오늘로</button>`}</div>`}
     <div class="row between wrap"><${DateNav} date=${date} setDate=${setDate} />
       ${phone && html`<${Seg} items=${[{ id: 'tasks', label: `숙제 ${tasks.filter((t) => t.done).length}/${tasks.length}` }, { id: 'creative', label: '창의' }, { id: 'verse', label: M.verseDone(kid, date) ? '말씀 ✓' : '말씀' }]} value=${panel} onChange=${setPanel} />`}</div>
     ${phone ? html`<div class="panel">${panel === 'tasks' ? tasksCard : panel === 'creative' ? creativeCard : verseCard}</div>`
@@ -284,7 +292,7 @@ function PetRoom({ kid, openWorld }) {
     </section>`;
   const shopCard = html`<section class="card fill">
         <div class="card-h"><${Emo} name="Shortcake" size=${28} /><div class="grow"><h2>먹이 상점</h2><div class="muted small">달란트로 먹이를 주면 펫이 자라요</div></div></div>
-        ${M.mathGate(kid).locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학·구몬 먼저!</b> 오늘 수학·구몬 숙제를 끝내면 간식을 줄 수 있어요.</div></div>`}
+        ${M.mathGate(kid).locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학·구몬 먼저!</b> 이번 주 수학·구몬 숙제(밀린 것 포함)를 끝내면 간식을 줄 수 있어요.</div></div>`}
         <div class="card-body"><div class="food-grid">
           ${FOODS.map((f) => html`<button key=${f.id} class=${'food ' + (bal < f.cost ? 'locked' : '')} onClick=${(e) => feed(f, e)}>
             ${pet.species.fav === f.id && html`<span class="fav badge bad" title="최애 간식">♥</span>`}
