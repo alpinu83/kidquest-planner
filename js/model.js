@@ -63,15 +63,49 @@ export function petMood(pet) {
 
 // ---------- 수학 먼저! (그날 수학 숙제를 다 해야 펫 간식·펫 월드 사용 · 영단어 아레나는 공부라서 제외) ----------
 // 부모 설정: kids/{아이}/limits/mathGate (false면 끔, 기본 켜짐) · limits/mathPass = 날짜 (그날만 허용)
+// 잠금 대상: 수학 숙제 + 구몬(수학·중국어 등 모든 구몬)
+export const isGateTask = (t) => !!t && (t.subject === '수학' || /구몬/.test(String(t.title || '')));
+export const weekStart = (date = todayKey(0)) => addDays(date, -((dowOf(date) + 6) % 7));
+// 이번 주(월요일~오늘) 수학·구몬 중 안 한 것이 하나라도 있으면 잠김 → 주말에 숙제가 없어도 주중에 밀린 게 있으면 안 열림
 export function mathGate(kid, date = todayKey(0)) {
   const lim = (kid && kid.limits) || {};
-  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], total: 0 };
-  // 수학 숙제 + 구몬(수학·중국어 등 모든 구몬)
-  const list = tasksFor(kid, date).filter((t) => (t.subject === '수학' || /구몬/.test(String(t.title || ''))) && !(t.dueDate && t.dueDate > date));
-  const left = list.filter((t) => !t.done);
-  return { locked: left.length > 0, left, total: list.length };
+  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], overdue: [], total: 0 };
+  const all = [];
+  for (let d = weekStart(date); d <= date; d = addDays(d, 1)) {
+    for (const t of tasksFor(kid, d, true)) if (isGateTask(t) && !(t.dueDate && t.dueDate > date)) all.push({ ...t, date: d });
+  }
+  const left = all.filter((t) => !t.done);
+  return { locked: left.length > 0, left, overdue: left.filter((t) => t.date < date), total: all.length };
 }
-export const mathGateMsg = (g, doWhat) => `오늘 수학·구몬 숙제 ${g.left.length}개를 끝내면 ${doWhat}`;
+export const gateLabel = (t) => (t.date && t.date !== todayKey(0) ? `${Number(t.date.slice(5, 7))}/${Number(t.date.slice(8))} ` : '') + t.title;
+export const mathGateMsg = (g, doWhat) => `수학·구몬 숙제 ${g.left.length}개${g.overdue && g.overdue.length ? `(밀린 것 ${g.overdue.length}개 포함)` : ''}를 끝내면 ${doWhat}`;
+
+// ---------- 아이별 비밀번호 (형제끼리 서로 프로필 못 보게) ----------
+// 저장: kids/{아이}/lock = { hash, at } (숫자 그대로 저장하지 않고 해시만)
+export async function kidPinHash(kidId, pin) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('kq-kid:' + kidId + ':' + pin));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export const kidLock = (kid) => (kid && kid.lock && kid.lock.hash ? kid.lock : null);
+export async function setKidPin(kidId, pin) {
+  const hash = await kidPinHash(kidId, pin);
+  db.set(`kids/${kidId}/lock`, { hash, at: Date.now() });
+  try { sessionStorage.setItem('kq2_kid_ok_' + kidId, hash); } catch (_) {}
+  return hash;
+}
+export function clearKidPin(kidId) { db.set(`kids/${kidId}/lock`, null); }
+export function kidUnlocked(kid) {
+  const l = kidLock(kid);
+  if (!l) return true;
+  try {
+    if (sessionStorage.getItem('kq2_kid_ok_' + kid.id) === l.hash) return true;
+    if (localStorage.getItem('kq2_kid_trust_' + kid.id) === l.hash) return true;
+  } catch (_) {}
+  return false;
+}
+export function relockKids() {
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith('kq2_kid_ok_')).forEach((k) => sessionStorage.removeItem(k)); } catch (_) {}
+}
 
 export function feedPet(kidId, foodId) {
   const kid = getKid(kidId);

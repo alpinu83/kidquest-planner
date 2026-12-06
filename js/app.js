@@ -1,6 +1,7 @@
 // KidQuest 2.1 — 앱 진입점 (라우팅 · 가족 연결 · "누구세요?" 구성원 선택 · 부모 PIN · 가족톡 알림)
 import { html, render, useState, useEffect, useRef, useStore, Icon, Modal, Toasts, toast, SyncBadge } from './ui/core.js';
 import { KidApp } from './ui/kid.js';
+import { KidLockScreen } from './ui/kidlock.js';
 import { ParentApp } from './ui/parent.js';
 import { PetStage } from './ui/pet.js';
 import { Avatar } from './ui/talk.js';
@@ -32,6 +33,7 @@ function App() {
   const state = useStore();
   const [route, setRoute] = useState(parseRoute());
   const [pinFor, setPinFor] = useState(null);
+  const [, bumpKid] = useState(0);
   const fam = db.getFamily();
   useEffect(() => {
     const on = () => setRoute(parseRoute());
@@ -69,9 +71,11 @@ function App() {
     else setPinFor(who || 'any');
   };
   let view;
-  if (route.name === 'kid') view = html`<${KidApp} kidId=${route.kid} tab=${route.tab} setTab=${(t) => go(`/kid/${route.kid}/${t}`)} onExit=${() => go('/')} onParent=${() => askParent(null)} />`;
+  const routeKid = route.name === 'kid' ? M.getKid(route.kid) : null;
+  if (routeKid && routeKid.profile && !M.kidUnlocked(routeKid) && !parentUnlocked()) view = html`<${KidLockScreen} key=${route.kid} kid=${routeKid} onBack=${() => go('/')} onUnlock=${() => bumpKid((x) => x + 1)} />`;
+  else if (route.name === 'kid') view = html`<${KidApp} kidId=${route.kid} tab=${route.tab} setTab=${(t) => go(`/kid/${route.kid}/${t}`)} onExit=${() => { M.relockKids(); go('/'); }} onParent=${() => askParent(null)} />`;
   else if (route.name === 'parent' && parentUnlocked()) view = html`<${ParentApp} sec=${route.sec} setSec=${(s) => go(`/parent/${s}`)} onExit=${() => { sessionStorage.removeItem('kq2_parent'); go('/'); }} />`;
-  else view = html`<${Picker} onKid=${(id) => { setMe(id); go(`/kid/${id}/home`); }} onParent=${askParent} />`;
+  else view = html`<${Picker} onKid=${(id) => { const k = M.getKid(id); if (M.kidUnlocked(k) || parentUnlocked()) setMe(id); go(`/kid/${id}/home`); }} onParent=${askParent} />`;
 
   return html`${view}
     ${pinFor && html`<${PinModal} onClose=${() => setPinFor(null)} onOk=${(remember) => {
@@ -114,7 +118,7 @@ function Picker({ onKid, onParent }) {
           const pet = M.activePet(k);
           const c = KID_COLORS.find((x) => x.id === k.profile.colorId) || KID_COLORS[0];
           return html`<button key=${k.id} class="kid-card" style=${`background:radial-gradient(120% 120% at 100% 0%,rgba(255,255,255,.25),transparent 50%),linear-gradient(135deg,${c.color},${c.id === 'sky' ? '#22D3EE' : '#EC4899'})`} onClick=${() => onKid(k.id)}>
-            <div class="eyebrow" style="color:rgba(255,255,255,.8)">${k.profile.grade}학년${me === k.id ? ' · 이 기기' : ''}</div>
+            <div class="eyebrow" style="color:rgba(255,255,255,.8)">${k.profile.grade}학년${me === k.id ? ' · 이 기기' : ''}${M.kidLock(k) ? ' · 🔒' : ''}</div>
             <h2>${k.profile.name}</h2>
             <div class="kc-pet">${pet && html`<${PetStage} pet=${pet} mood=${M.petMood(pet)} showBubble=${false} />`}</div>
             <div class="kc-stats">
