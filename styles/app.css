@@ -703,13 +703,17 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .pw-act-btn { flex: 1 1 140px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 14px; border-radius: 14px; background: #fff; border: 1.5px solid var(--line); font-size: 13.5px; font-weight: 800; color: var(--text); box-shadow: var(--shadow-sm); transition: transform .12s; }
 .pw-act-btn:active { transform: scale(.96); }
 .pw-act-toggle.on { background: var(--accent, #7C3AED) !important; color: #fff !important; border-color: transparent !important; }
+.pw-timer { display: inline-flex; align-items: center; gap: 5px; height: 38px; padding: 0 12px; border-radius: 999px; font-weight: 800; font-size: 13.5px; color: #171A2C; white-space: nowrap; }
+.pw-timer.low { color: #E11D48; }
 @media (max-width: 700px) {
   .pw { border-radius: 20px; }
-  .pw-top { left: 8px; right: 8px; top: 8px; gap: 6px; }
+  .pw-top { left: 8px; right: 8px; top: 8px; gap: 6px; flex-wrap: wrap; }
   .pw-title { display: none; }
   .pw-biome button { height: 30px; padding: 0 9px; font-size: 12px; }
-  .pw-daynight { width: 40px; height: 40px; }
-  .pw-hint { top: 104px; font-size: 11px; white-space: normal; text-align: center; width: 90%; border-radius: 14px; }
+  .pw-timer { height: 34px; padding: 0 9px; font-size: 12.5px; }
+  .pw-timer-lbl { display: none; }
+  .pw-daynight { width: 38px; height: 38px; }
+  .pw-hint { top: 60px; font-size: 11px; white-space: normal; text-align: center; width: 90%; border-radius: 14px; }
   .pw-drawer { left: 8px; right: 8px; bottom: 132px; max-width: none; padding: 10px; }
   .pw-act-btn { flex: 1 1 120px; padding: 9px 10px; font-size: 13px; }
   .pw-bottom { left: 8px; right: 8px; bottom: 8px; }
