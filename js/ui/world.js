@@ -1590,7 +1590,7 @@ function hexA(hex, a) { const h = hex.replace('#', ''); const n = parseInt(h.len
 function shade(hex, f) { const h = hex.replace('#', ''); const n = parseInt(h, 16); const m = (v) => Math.round(clamp(v * (1 + f), 0, 255)); return `rgb(${m((n >> 16) & 255)},${m((n >> 8) & 255)},${m(n & 255)})`; }
 
 // ---------------------------------------------------------------- 화면
-function PetWorldInner({ kid, onBack }) {
+function PetWorldInner({ kid, onBack, left }) {
   const pets = M.petsOf(kid);
   const allLegends = pets.filter((p) => p.xp >= MAX_PET_XP && SPRITES[p.species.id]);
   const landLegends = allLegends.filter((p) => (SPRITES[p.species.id].habitat || 'land') === 'land');
@@ -1724,6 +1724,9 @@ function PetWorldInner({ kid, onBack }) {
         <button class=${biome === 'water' ? 'on' : ''} onClick=${() => { setBiome('water'); sfx('tap'); }}>🌊 Water</button>
       </div>
       <span class="grow"></span>
+      ${typeof left === 'number' && html`<div class=${'pw-timer pw-glass' + (left <= 60 ? ' low' : '')} title="오늘 남은 펫 월드 시간">
+        <img src=${E('Alarm clock')} width="18" height="18" alt="" /><span class="pw-timer-lbl">남은 시간 </span><span class="num">${fmtLeft(left)}</span>
+      </div>`}
       <button class="pw-daynight pw-glass" aria-label="낮/밤 바꾸기" onClick=${() => { setNight(!night); sfx('tap'); }}><img src=${E(night ? 'Sun' : 'Crescent moon')} alt="" /></button>
     </div>
 
@@ -1840,9 +1843,6 @@ export function PetWorld({ kid, onBack }) {
     </div>`;
   }
   return html`<div style="position:relative;height:100%">
-    <${PetWorldInner} kid=${kid} onBack=${onBack} />
-    <div class="pw-glass" style=${`position:absolute;left:50%;transform:translateX(-50%);top:${window.innerWidth < 640 ? 62 : 14}px;z-index:6;display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-weight:800;font-size:14px;${left <= 60 ? 'color:#E11D48' : 'color:#171A2C'}`}>
-      <img src=${E('Alarm clock')} width="20" height="20" alt="" />남은 시간 ${fmtLeft(left)}
-    </div>
+    <${PetWorldInner} kid=${kid} onBack=${onBack} left=${left} />
   </div>`;
 }
