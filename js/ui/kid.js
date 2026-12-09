@@ -8,7 +8,7 @@ import { PetWorld, worldUsage } from './world.js';
 import { KidPinSetModal } from './kidlock.js';
 import * as M from '../model.js';
 import { unreadCount } from '../members.js';
-import { FOODS } from '../../data/shop.js';
+import { FOODS, REWARDS } from '../../data/shop.js';
 import { SPECIES, STAGES, MAX_PET_XP, stageProgress } from '../../data/pets.js';
 import { KID_COLORS } from '../../data/presets.js';
 import { fetchWeatherForecast, buildWeatherAdvice, describeWeatherCode } from '../weather.js';
@@ -139,7 +139,7 @@ function Home({ kid, pet, setTab }) {
     <div class="card-body"><${TaskList} kid=${kid} date=${today} compact=${true} /></div>
   </section>`;
   const creativeCard = html`<section class="card fill">
-    <div class="card-h"><${Emo} name="Light bulb" size=${28} /><div class="grow"><h2>창의 미션</h2><div class="muted small">하나당 +3 · ${crDone}/${picks.length}</div></div></div>
+    <div class="card-h"><${Emo} name="Light bulb" size=${28} /><div class="grow"><h2>창의 미션</h2><div class="muted small">하나당 +${REWARDS.creative} · ${crDone}/${picks.length}</div></div></div>
     <div class="card-body"><${CreativeCards} kid=${kid} date=${today} small=${true} onOpen=${setMission} /></div>
   </section>`;
   const vocabCard = html`<section class="card tight">
