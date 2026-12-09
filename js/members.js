@@ -100,6 +100,7 @@ function randHex(n) {
   return Array.from(a).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 const LS_DEV = 'kq2_device';
+const LS_OWNER = 'kq2_push_owner'; // 이 기기에서 알림을 켠 사람 (알림이 꺼지면 다시 켜도록 안내·자동 복구)
 export function deviceId() {
   try {
     let d = localStorage.getItem(LS_DEV);
@@ -142,6 +143,7 @@ export async function enablePush(member) {
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(VAPID_PUBLIC) });
     saveSub(member, sub);
+    try { localStorage.setItem(LS_OWNER, member); } catch (_) {}
     return { ok: true };
   } catch (e) { return { ok: false, reason: 'error', msg: String(e && e.message || e) }; }
 }
@@ -149,18 +151,38 @@ export async function enablePush(member) {
 // (예전에는 화면에서 다른 아이로 들어가기만 해도 이 기기의 알림 주인이 그 아이로 바뀌어서, 부모님 폰 알림이 아이에게 넘어갔음)
 export async function syncPush(member) {
   try {
-    if (!member || !pushSupported() || Notification.permission !== 'granted' || !db.getFamily()) return;
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    if (!sub) return;
+    if (!pushSupported() || !db.getFamily()) return;
+    let owner = '';
+    try { owner = localStorage.getItem(LS_OWNER) || ''; } catch (_) {}
     const cur = ((db.getState().pushSubs) || {})[deviceId()];
-    if (!cur) saveSub(member, sub);
-    else if (cur.endpoint !== sub.endpoint) saveSub(cur.member || member, sub);
+    const who = (cur && cur.member) || owner || member;
+    if (!who || Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    // 권한은 그대로인데 구독만 사라졌으면(발송 실패로 목록에서 지워짐 등) 조용히 다시 등록
+    if (!sub && (owner || cur)) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(VAPID_PUBLIC) });
+    if (!sub) return;
+    if (!cur || cur.endpoint !== sub.endpoint) saveSub(who, sub);
+    if (!owner) try { localStorage.setItem(LS_OWNER, who); } catch (_) {}
   } catch (_) {}
+}
+// 이 기기 알림이 꺼졌는지: 예전에 켰는데 지금 권한/구독이 없거나, 부모님 기기가 하나도 없을 때 → 다시 켜기 안내
+export function pushLost() {
+  if (!pushSupported()) return null;
+  let owner = '';
+  try { owner = localStorage.getItem(LS_OWNER) || ''; } catch (_) {}
+  const mine = thisDevicePush();
+  const perm = notifPermission();
+  if (owner && (perm !== 'granted' || !mine)) return { who: owner, perm, why: 'lost' };
+  const me = getMe();
+  const parentDev = Object.values((db.getState().pushSubs) || {}).some((s) => s && s.endpoint && isParentId(s.member));
+  if (isParentId(me) && !parentDev && !(mine && mine.member)) return { who: me, perm, why: 'noparent' };
+  return null;
 }
 // 부모님 설정에서 기기별 알림 받는 사람 바꾸기
 export function setPushMember(devId, member) {
   db.update(`pushSubs/${devId}`, { member, ts: Date.now() });
+  if (devId === deviceId()) try { localStorage.setItem(LS_OWNER, member); } catch (_) {}
 }
 export async function testPushTo(devId) {
   try { const r = await post({ kind: 'test', deviceId: devId }); return await r.json(); } catch (e) { return { error: String(e) }; }
@@ -168,6 +190,7 @@ export async function testPushTo(devId) {
 export async function disablePush() {
   try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (_) {}
   db.remove(`pushSubs/${deviceId()}`);
+  try { localStorage.removeItem(LS_OWNER); } catch (_) {}
 }
 export function pushDevices() {
   return Object.entries((db.getState().pushSubs) || {}).filter(([, s]) => s && s.endpoint).map(([id, s]) => ({ id, ...s }));

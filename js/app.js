@@ -4,7 +4,8 @@ import { KidApp } from './ui/kid.js';
 import { KidLockScreen } from './ui/kidlock.js';
 import { ParentApp } from './ui/parent.js';
 import { PetStage } from './ui/pet.js';
-import { Avatar } from './ui/talk.js';
+import { Avatar, PushLostBanner } from './ui/talk.js';
+import { runRollover } from './rollover.js';
 import * as db from './store.js';
 import * as M from './model.js';
 import { getMe, setMe, isParentId, parentDeviceOk, rememberParentDevice, memberInfo, unreadCount, talkMsgs, PARENTS, syncPush } from './members.js';
@@ -47,7 +48,16 @@ function App() {
     if (!ready || booted) return;
     booted = true;
     const me = getMe();
-    if (me) syncPush(me);
+    syncPush(me);
+    // 주말까지 못 한 수학 진도표 → 다음 주로 넘기기 (설정 켠 아이만, 여러 번 돌아도 결과 같음)
+    // 서버와 연결돼 최신 데이터를 받은 뒤에만 (오래된 캐시로 옮기면 중복될 수 있음)
+    const roll = (tries = 0) => {
+      const s = db.getStatus();
+      if (s.status !== 'online' || s.pending > 0) { if (tries < 24) setTimeout(() => roll(tries + 1), 5000); return; }
+      for (const k of M.kidsList()) { try { runRollover(k); } catch (_) {} }
+    };
+    setTimeout(roll, 4000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { setTimeout(roll, 4000); syncPush(getMe()); } });
     if (route.name !== 'picker' || !me) return;
     if (isParentId(me) && parentUnlocked()) go('/parent');
     else if (!isParentId(me) && M.getKid(me)) go(`/kid/${me}/home`);
@@ -78,6 +88,7 @@ function App() {
   else view = html`<${Picker} onKid=${(id) => { const k = M.getKid(id); if (M.kidUnlocked(k) || parentUnlocked()) setMe(id); go(`/kid/${id}/home`); }} onParent=${askParent} />`;
 
   return html`${view}
+    <${PushLostBanner} />
     ${pinFor && html`<${PinModal} onClose=${() => setPinFor(null)} onOk=${(remember) => {
       sessionStorage.setItem('kq2_parent', '1');
       if (remember) {
