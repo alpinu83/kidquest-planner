@@ -66,16 +66,20 @@ export function petMood(pet) {
 // 잠금 대상: 수학 숙제 + 구몬(수학·중국어 등 모든 구몬)
 export const isGateTask = (t) => !!t && (t.subject === '수학' || /구몬/.test(String(t.title || '')));
 export const weekStart = (date = todayKey(0)) => addDays(date, -((dowOf(date) + 6) % 7));
-// 이번 주(월요일~오늘) 수학·구몬 중 안 한 것이 하나라도 있으면 잠김 → 주말에 숙제가 없어도 주중에 밀린 게 있으면 안 열림
+// 평일(월~금): 오늘 배정된 수학·구몬만 완료하면 열림 (밀린 것 제외)
+// 주말(토·일): 이번 주(월요일~오늘) 밀린 수학·구몬까지 완료해야 열림
 export function mathGate(kid, date = todayKey(0)) {
   const lim = (kid && kid.limits) || {};
-  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], overdue: [], total: 0 };
+  const dw = dowOf(date);
+  const weekend = dw === 0 || dw === 6;
+  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], overdue: [], total: 0, weekend };
+  const start = weekend ? weekStart(date) : date;
   const all = [];
-  for (let d = weekStart(date); d <= date; d = addDays(d, 1)) {
+  for (let d = start; d <= date; d = addDays(d, 1)) {
     for (const t of tasksFor(kid, d, true)) if (isGateTask(t) && !(t.dueDate && t.dueDate > date)) all.push({ ...t, date: d });
   }
   const left = all.filter((t) => !t.done);
-  return { locked: left.length > 0, left, overdue: left.filter((t) => t.date < date), total: all.length };
+  return { locked: left.length > 0, left, overdue: left.filter((t) => t.date < date), total: all.length, weekend };
 }
 export const gateLabel = (t) => (t.date && t.date !== todayKey(0) ? `${Number(t.date.slice(5, 7))}/${Number(t.date.slice(8))} ` : '') + t.title;
 export const mathGateMsg = (g, doWhat) => `수학·구몬 숙제 ${g.left.length}개${g.overdue && g.overdue.length ? `(밀린 것 ${g.overdue.length}개 포함)` : ''}를 끝내면 ${doWhat}`;

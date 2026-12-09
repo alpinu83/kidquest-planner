@@ -664,7 +664,7 @@ function MathGateRow({ kid }) {
     <span class="grow"></span>
     ${on && g.locked && !passed && html`<button class="btn sm" onClick=${() => { db.set(`kids/${kid.id}/limits/mathPass`, day); toast(`${kid.profile.name}: 오늘만 펫 간식·펫 월드를 열어 줬어요`, 'Wrapped gift'); }}>오늘만 풀어 주기</button>`}
     ${passed && html`<button class="btn sm" onClick=${() => db.set(`kids/${kid.id}/limits/mathPass`, null)}>다시 잠그기</button>`}
-    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 ? '이번 주 수학·구몬 없음 · 열림' : g.locked ? (passed ? `오늘만 허용 중 · 수학·구몬 ${g.left.length}개 남음` : `잠김 · 이번 주 수학·구몬 ${g.left.length}/${g.total}개 남음${g.overdue.length ? ` (밀린 것 ${g.overdue.length}개)` : ''} · ${g.left.map((t) => M.gateLabel(t)).slice(0, 3).join(', ')}`) : '이번 주 수학·구몬 모두 완료 · 열림'}</div>
+    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 ? `${g.weekend ? '이번 주' : '오늘'} 수학·구몬 없음 · 열림` : g.locked ? (passed ? `오늘만 허용 중 · 수학·구몬 ${g.left.length}개 남음` : `잠김 · ${g.weekend ? '이번 주' : '오늘'} 수학·구몬 ${g.left.length}/${g.total}개 남음${g.overdue.length ? ` (밀린 것 ${g.overdue.length}개)` : ''} · ${g.left.map((t) => M.gateLabel(t)).slice(0, 3).join(', ')}`) : `${g.weekend ? '이번 주' : '오늘'} 수학·구몬 모두 완료 · 열림`}</div>
   </div>`;
 }
 function WorldLimitRow({ kid }) {
