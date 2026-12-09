@@ -259,6 +259,7 @@ function PetRoom({ kid, openWorld }) {
   const prog = stageProgress(pet.xp);
   const mood = M.petMood(pet);
   const legendary = pet.xp >= MAX_PET_XP;
+  const gate = M.mathGate(kid);
 
   function feed(food, ev) {
     if (legendary) return toast('전설이 된 펫은 도감에 기록돼요. 새 알을 입양해 보세요!', 'Crown');
