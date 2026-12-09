@@ -18,9 +18,9 @@ export const FAV_BONUS = 1.5; // 좋아하는 음식은 경험치 1.5배
 // 달란트 지급 기준
 export const REWARDS = {
   workbook: 2,       // 문제집 자동 배정 숙제
-  homework: 2,       // 부모가 추가한 숙제 기본값
+  homework: 2,       // 부모가 추가한 숙제 기본값 (수학·학원 숙제는 4로 따로 지정)
   habit: 1,          // 생활 습관
-  creative: 3,       // 창의 미션
+  creative: 2,       // 창의 미션 (2.14: 3→2, 숙제 보상을 더 크게)
   bible: 3,          // 말씀 미션 (성경 구절 읽고 암송)
   vocabDaily: 3,     // 오늘의 단어 학습 완료
   vocabPerfect: 1,   // 만점 보너스
