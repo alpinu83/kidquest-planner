@@ -1,6 +1,6 @@
 // Family Talk — 가족 단체 톡방 (실시간 동기화 · 안 읽은 숫자 · 스티커)
 import { html, useState, useEffect, useRef, useStore, Icon, Modal, toast } from './core.js';
-import { memberInfo, memberIds, talkMsgs, markRead, sendTalk, unreadReaders, PARENTS, enablePush, testPush, thisDevicePush, notifPermission, pushSupported, isIOS, isStandalone, setPushMember, deviceId } from '../members.js';
+import { memberInfo, memberIds, talkMsgs, markRead, sendTalk, unreadReaders, PARENTS, enablePush, testPush, thisDevicePush, notifPermission, pushSupported, isIOS, isStandalone, setPushMember, deviceId, pushLost } from '../members.js';
 import { E, hhmm, DAY_NAMES, sfx } from '../util.js';
 
 const STICKERS = ['Red heart', 'Smiling face with hearts', 'Party popper', 'Hundred points', 'Trophy', 'Thinking face', 'Sleeping face', 'Sparkles', 'Glowing star', 'Hot beverage', 'Books', 'Soccer ball'];
@@ -165,4 +165,34 @@ export function PushPanel({ me, compact = false }) {
 }
 export function NotifyHelp({ me, onClose }) {
   return html`<${Modal} title=${memberInfo(me).name + '의 알림'} icon="Speech balloon" onClose=${onClose}><${PushPanel} me=${me} /><//>`;
+}
+
+// 알림이 꺼졌을 때 화면 아래쪽에 뜨는 안내 (Android Chrome은 잘 안 여는 사이트의 알림 권한을 자동으로 끄기도 함)
+export function PushLostBanner() {
+  useStore();
+  const [hide, setHide] = useState(() => { try { return sessionStorage.getItem('kq2_pushlost_hide') === '1'; } catch (_) { return false; } });
+  const [busy, setBusy] = useState(false);
+  const lost = pushLost();
+  if (!lost || hide) return null;
+  const name = memberInfo(lost.who).name;
+  const android = /Android/.test(navigator.userAgent);
+  const close = () => { try { sessionStorage.setItem('kq2_pushlost_hide', '1'); } catch (_) {} setHide(true); };
+  async function fix() {
+    setBusy(true);
+    const r = await enablePush(lost.who);
+    setBusy(false);
+    if (r.ok) { toast(name + ' 알림을 다시 켰어요', 'Speech balloon'); testPush(); }
+    else if (r.reason === 'ios-home') toast('홈 화면에 추가한 KidQuest 앱에서 눌러 주세요', 'Thinking face');
+    else if (r.reason === 'denied') toast('기기 설정 → 알림에서 KidQuest(또는 Chrome) 알림을 허용해 주세요', 'Thinking face');
+    else toast('알림을 켜지 못했어요' + (r.msg ? ': ' + r.msg : ''), 'Thinking face');
+  }
+  return html`<div style="position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 84px);z-index:80;max-width:560px;margin:0 auto;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:16px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.12)">
+    <div class="row" style="gap:8px;align-items:flex-start">
+      <${Icon} name="bell-off" size=${20} />
+      <div class="grow small"><b>${lost.why === 'noparent' ? '부모님 알림 받는 기기가 없어요' : '이 기기 알림이 꺼졌어요'}</b>
+        <div class="tiny">저녁 숙제 미완료 알림과 일요일 주간 리포트를 못 받아요.${lost.perm === 'denied' ? ' 기기 설정 → 알림에서 KidQuest(Chrome) 알림을 먼저 허용해 주세요.' : ''}${android && !isStandalone() ? ' Chrome 탭에서 쓰면 잘 안 여는 사이트로 보고 알림이 자동으로 꺼질 수 있어요. Chrome 메뉴(⋮) → 홈 화면에 추가(앱 설치) 후 그 앱에서 켜 두면 자동으로 꺼지지 않아요.' : ''}</div></div>
+      <button class="icon-btn sm" title="닫기" onClick=${close}><${Icon} name="x" size=${14} /></button>
+    </div>
+    <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm primary" disabled=${busy || lost.perm === 'denied'} onClick=${fix}><${Icon} name="bell" size=${14} />${name}(으)로 알림 다시 켜기</button></div>
+  </div>`;
 }

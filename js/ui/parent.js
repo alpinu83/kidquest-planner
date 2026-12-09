@@ -16,6 +16,7 @@ import { E, todayKey, addDays, DAY_NAMES, uid, timeAgo, shortDate, hhmm } from '
 import qrcode from '../../vendor/qrcode.js';
 import * as I from '../ile.js';
 import { worldLimitMin, worldUsage } from './world.js';
+import { ROLL_DEFAULT_DAYS } from '../rollover.js';
 
 const SECTIONS = [
   { id: 'overview', label: '대시보드', short: '대시', icon: 'layout-dashboard' },
@@ -470,6 +471,7 @@ function SettingsAdmin({ kids }) {
         ${kids.map((k) => html`<${WorldLimitRow} key=${'wl' + k.id} kid=${k} />`)}
         <div class="label" style="margin-top:10px">수학·구몬 먼저! <span class="tiny muted">· 이번 주(월~오늘) 수학 숙제와 구몬을 다 해야 펫 간식·펫 월드를 쓸 수 있어요. 주말에도 주중에 밀린 게 있으면 잠겨요 (영단어 아레나는 항상 열림)</span></div>
         ${kids.map((k) => html`<${MathGateRow} key=${'mg' + k.id} kid=${k} />`)}
+        ${kids.filter((k) => k.limits && k.limits.mathRollover).map((k) => html`<${RolloverRow} key=${'ro' + k.id} kid=${k} />`)}
         <hr class="sep" />
         <div class="row wrap">
           <button class="btn" onClick=${() => { const blob = new Blob([JSON.stringify(db.getState(), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `kidquest-backup-${todayKey(0)}.json`; a.click(); }}><${Icon} name="download" size=${18} />JSON 백업</button>
@@ -637,6 +639,19 @@ function ILEAdmin({ kid }) {
   </section>`;
 }
 
+function RolloverRow({ kid }) {
+  const c = (kid.limits || {}).mathRollover || {};
+  const on = c.on !== false;
+  const days = (c.days && c.days.length ? c.days : ROLL_DEFAULT_DAYS).map(Number);
+  const last = c.last;
+  const toggleDay = (d) => db.set(`kids/${kid.id}/limits/mathRollover/days`, days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort());
+  return html`<div class="list-row" style="flex-wrap:wrap">
+    <b style="min-width:64px">${kid.profile.name}</b>
+    <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/mathRollover/on`, e.target.checked)} />주말까지 못 한 진도표 숙제 → 다음 주로 넘기기</label>
+    <div class="row wrap" style="gap:4px;flex-basis:100%;align-items:center">${[1, 2, 3, 4, 5, 6].map((d) => html`<button key=${d} class=${'btn sm' + (days.includes(d) ? ' primary' : '')} style="height:28px;padding:0 9px" onClick=${() => toggleDay(d)}>${DAY_NAMES[d]}</button>`)}<span class="tiny muted">못 한 심화를 넣을 요일</span></div>
+    <div class="tiny muted" style="flex-basis:100%">기본은 남은 일정을 하루씩 뒤로 밀고 맨 앞에 끼워 넣어요. 심화는 고른 요일 중 기본 양이 적은 날에 하루 1개씩 얹어요.${last ? ` · 최근: ${new Date(last.at).getMonth() + 1}/${new Date(last.at).getDate()} 기본 ${last.a}개·심화 ${last.b}개 넘김` : ''}</div>
+  </div>`;
+}
 function MathGateRow({ kid }) {
   const day = todayKey(0);
   const lim = kid.limits || {};
