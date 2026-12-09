@@ -1824,7 +1824,7 @@ export function PetWorld({ kid, onBack }) {
       <div style="text-align:center;color:#fff;padding:24px;max-width:440px">
         <img src=${E('Locked')} width="96" height="96" alt="" />
         <h2 style="font-size:24px;font-weight:900;margin-top:10px">수학·구몬 먼저 끝내고 놀러 와요!</h2>
-        <p style="opacity:.9;margin-top:8px">이번 주 수학·구몬 숙제 ${gate.left.length}개가 남았어요${gate.overdue.length ? ` (밀린 것 ${gate.overdue.length}개)` : ''}.</p>
+        <p style="opacity:.9;margin-top:8px">${gate.weekend ? '이번 주' : '오늘'} 수학·구몬 숙제 ${gate.left.length}개가 남았어요${gate.overdue.length ? ` (밀린 것 ${gate.overdue.length}개)` : ''}.</p>
         <p style="opacity:.8;font-size:14px;margin-top:4px">${gate.left.map((t) => M.gateLabel(t)).slice(0, 4).join(' · ')}${gate.left.length > 4 ? ' 외' : ''}</p>
         <p style="opacity:.7;font-size:13px;margin-top:4px">미션 탭에서 밀린 날짜를 눌러 따라잡을 수 있어요.</p>
         <button class="btn gold lg" style="margin-top:16px" onClick=${onBack}>내 펫으로 돌아가기</button>
