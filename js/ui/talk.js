@@ -188,7 +188,7 @@ export function PushLostBanner() {
   }
   return html`<div style="position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 84px);z-index:80;max-width:560px;margin:0 auto;background:#FEE2E2;border:1px solid #FCA5A5;border-radius:16px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.12)">
     <div class="row" style="gap:8px;align-items:flex-start">
-      <${Icon} name="bell-off" size=${20} />
+      <${Icon} name="bell" size=${20} />
       <div class="grow small"><b>${lost.why === 'noparent' ? '부모님 알림 받는 기기가 없어요' : '이 기기 알림이 꺼졌어요'}</b>
         <div class="tiny">저녁 숙제 미완료 알림과 일요일 주간 리포트를 못 받아요.${lost.perm === 'denied' ? ' 기기 설정 → 알림에서 KidQuest(Chrome) 알림을 먼저 허용해 주세요.' : ''}${android && !isStandalone() ? ' Chrome 탭에서 쓰면 잘 안 여는 사이트로 보고 알림이 자동으로 꺼질 수 있어요. Chrome 메뉴(⋮) → 홈 화면에 추가(앱 설치) 후 그 앱에서 켜 두면 자동으로 꺼지지 않아요.' : ''}</div></div>
       <button class="icon-btn sm" title="닫기" onClick=${close}><${Icon} name="x" size=${14} /></button>
