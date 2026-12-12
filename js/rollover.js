@@ -12,7 +12,8 @@ const OFF_RANGES = [['2026-12-25', '2027-01-03']]; // 여행 등 숙제 없는 �
 const pad = (n) => String(n).padStart(2, '0');
 function addD(s, n) { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 const dow = (s) => new Date(s + 'T00:00:00').getDay();
-const isOff = (s) => dow(s) === 0 || OFF_RANGES.some(([a, b]) => s >= a && s <= b);
+// 토·일은 진도표 숙제 없음 (주말은 주중에 밀린 것 따라잡는 날)
+const isOff = (s) => dow(s) === 0 || dow(s) === 6 || OFF_RANGES.some(([a, b]) => s >= a && s <= b);
 const mondayOf = (s) => addD(s, -((dow(s) + 6) % 7));
 
 // 기본 숙제 양(대략 쪽수): 제목의 p.X-Y > 메모의 N장 > N문제 > 모르면 3
