@@ -25,7 +25,7 @@ export async function aiStatus(force = false) {
   return cache;
 }
 
-// 사진 줄이기 + 연필 대비 보정: 긴 변 2200px JPEG → base64 (작은 지수·루트·괄호까지 선명하게)
+// 사진 줄이기 + 연필 대비 보정: 긴 변 2200px JPEG → base64 (흐린 연필·작은 지수·루트·괄호까지 선명하게)
 export function shrink(file, max = 2200, q = 0.86) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -35,7 +35,7 @@ export function shrink(file, max = 2200, q = 0.86) {
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       const ctx = c.getContext('2d');
-      try { ctx.filter = 'contrast(1.18) brightness(1.03)'; } catch (_) {}
+      try { ctx.filter = 'contrast(1.28) brightness(1.02)'; } catch (_) {}
       ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', q).split(',')[1] || '');
@@ -84,6 +84,9 @@ export function normMath(v) {
 }
 
 const KD = { mixed: 'mixed', frac: 'frac', coord: 'coord', sign: 'sign', num: 'num' };
+const TRAILING_UNIT = /\s*(?:cm²|cm³|m²|m³|cm|mm|km|m|kg|mg|g|mL|ml|L|°C|℃|°|원|개|명|권|대|봉지|상자|자루|장|살|마리|도|배|쪽|번|회|일|주|년|점|층|가지|송이|병|컵|시간|분|초|조각|개씩)$/;
+const stripOuterParen = (s) => (/^\([^()]+\)$/.test(s) ? s.slice(1, -1).trim() : s);
+
 // 채점 화면의 문제 목록 → 모델에 보낼 설명 (정답 없이 번호·칸 모양만)
 export function metaOf(items) {
   return items.map((it) => {
@@ -100,6 +103,7 @@ export function metaOf(items) {
 export function fitCell(kind, v) {
   let s = normMath(v);
   if (!s) return '';
+  if (kind !== 'coord' && kind !== 'text') s = stripOuterParen(s).replace(TRAILING_UNIT, '').trim();
   if (kind === 'mixed') { const m = /^(-?\d+)\s*(?:와|과|\s)\s*(\d+)\s*\/\s*(\d+)$/.exec(s); return m ? `${m[1]} ${m[2]}/${m[3]}` : ''; }
   if (kind === 'frac') {
     const m = /^\(?\s*([^/()]+?)\s*\)?\s*\/\s*\(?\s*([^/()]+?)\s*\)?$/.exec(s);
@@ -118,8 +122,6 @@ function packParts(map, vals) {
 }
 
 // 1단계: 사진 한 장 읽기 → { ok, read, guess, miss, model, img } · 실패하면 { error }
-// - read: sure=true이고 모든 칸 형식이 맞음
-// - guess: sure=false이지만 읽힌 후보값이 있음 (버리지 않고 주황 칸에 미리 채워 아이가 1초 수정 가능)
 export async function readPhoto(file, items, info = {}) {
   const meta = metaOf(items);
   if (!meta.length) return { error: 'none' };
@@ -141,7 +143,6 @@ export async function readPhoto(file, items, info = {}) {
     if (x && x.sure && vals.every(Boolean)) {
       read[m.key] = packParts(m.map, vals);
     } else if (hasAny) {
-      // 확실하지 않아도 후보값을 버리지 않고 유지 (삐져나온 숫자·루트·제곱 등)
       guess[m.key] = packParts(m.map, vals);
     } else if (hasRaw) {
       miss.push(m.key);
@@ -150,8 +151,8 @@ export async function readPhoto(file, items, info = {}) {
   return { ok: true, read, guess, miss, model: r.model, img };
 }
 
-// 2단계: 1차 채점에서 틀리게 나온 사진 판독 문제만 워커에서 상위 모델로 필기 재확인
-// - 정답은 아이 화면에 절대 노출하지 않고, 워커 서버에서 손글씨와 정답 동치 여부만 판정
+// 2단계: 블라인드 정밀 재판독 (정답을 전혀 보내지 않고 상위 모델이 사진 속 획만 객관적으로 재확인)
+// → { ok, fixed: 확실히 다시 읽은 값, unsure: 글씨가 헷갈려 직접 확인이 필요한 키 목록 }
 export async function verifyPhoto(img, items, info = {}) {
   if (!img || !items || !items.length) return { ok: false };
   const meta = metaOf(items);
@@ -162,7 +163,6 @@ export async function verifyPhoto(img, items, info = {}) {
       key: m.key,
       label: m.label,
       kidRead: it.kidRead || '',
-      expected: it.ans || '',
       cells: m.cells.map(({ d, k }) => ({ d, k }))
     };
   });
@@ -170,15 +170,19 @@ export async function verifyPhoto(img, items, info = {}) {
   try { r = await post('verify', { book: info.book || '', pages: info.pages || '', items: payload }, img, 65000); }
   catch (_) { return { ok: false }; }
   if (!r || !r.ok) return { ok: false };
-  const fixed = {};
+  const fixed = {}, unsure = [];
   const byKey = Object.fromEntries((r.items || []).map((x) => [x.key, x]));
   for (const m of meta) {
     const x = byKey[m.key];
-    if (!x || !x.match || !x.sure) continue;
+    if (!x) continue;
     const vals = m.map.map((cm, n) => fitCell(cm.k, (x.cells || [])[n] || ''));
-    if (vals.every(Boolean)) fixed[m.key] = packParts(m.map, vals);
+    if (!x.sure || !vals.every(Boolean)) {
+      unsure.push(m.key);
+      continue;
+    }
+    fixed[m.key] = packParts(m.map, vals);
   }
-  return { ok: true, fixed, model: r.model };
+  return { ok: true, fixed, unsure, model: r.model };
 }
 
 export const AI_ERR = {
