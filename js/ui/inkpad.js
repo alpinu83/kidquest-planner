@@ -28,6 +28,22 @@ function pickNum(cands) {
   return '';
 }
 
+// 오른쪽 위에 작게 쓴 마지막 숫자는 제곱으로 (3² → 인식은 "32"로 나옴). 획 위치로 판단
+const SUP = { 2: '²', 3: '³' };
+export function supFix(text, strokes) {
+  const t = String(text || '');
+  if (!/^\d{2,}$/.test(t) || !SUP[t[t.length - 1]]) return t;
+  const bx = strokes.filter((s) => s.length).map((s) => { const xs = s.map((p) => p[0]), ys = s.map((p) => p[1]); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; }).sort((a, b) => a.x0 - b.x0);
+  const g = [];
+  for (const b of bx) { const l = g[g.length - 1]; if (l && b.x0 < l.x1 - 2) { l.x1 = Math.max(l.x1, b.x1); l.y0 = Math.min(l.y0, b.y0); l.y1 = Math.max(l.y1, b.y1); } else g.push({ ...b }); }
+  if (g.length !== t.length) return t;
+  const a = g[g.length - 2], z = g[g.length - 1];
+  const ah = a.y1 - a.y0, zh = z.y1 - z.y0;
+  // 앞 글자보다 작고(0.75배 미만), 아래 끝이 앞 글자 가운데보다 위에 있으면 제곱
+  if (ah > 0 && zh < ah * 0.75 && z.y1 < a.y0 + ah * 0.6) return t.slice(0, -1) + SUP[t[t.length - 1]];
+  return t;
+}
+
 async function recognize(strokes, w, h, lang) {
   const ink = strokes.map((s) => [s.map((p) => p[0]), s.map((p) => p[1]), s.map((p) => p[2])]);
   const r = await fetch(URL_HW, {
@@ -91,6 +107,7 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, k = '' }) 
     try {
       const cands = await recognize(sk, r.width, r.height, ko ? 'ko' : 'en');
       let list = ko ? cands.map((x) => String(x).trim()).filter(Boolean) : [...new Set(cands.map((x) => pickNum([x])).filter(Boolean))];
+      if (!ko) list = [...new Set(list.map((x) => supFix(x, sk)))];
       if (!ko && hasSlash(sk)) { const w = list.filter((x) => x.includes('/')); if (w.length) list = [...w, ...list.filter((x) => !x.includes('/'))]; }
       if (!list.length) { setAlts([]); onKey && onKey('miss'); }
       else { onText(list[0], 0); last.current = list[0]; setAlts(list.slice(1, 5)); }
