@@ -185,7 +185,7 @@ export function OatRetry({ kid, item, onClose }) {
     <div class="stack" style="gap:10px">
       <div class="small"><b>${O.itemLabel(it)}</b>${it.last && it.last.ok === false ? html` <span class="badge bad">지난번에 다시 틀렸어요</span>` : ''}</div>
       <${Pic} id=${it.media} alt="문제" style="max-height:38vh;object-fit:contain" />
-      ${it.sub ? html`<div class="tip"><${Emo} name="Hourglass done" size=${22} /><div>제출했어요. 채점을 기다리는 중이에요.</div></div><${Pic} id=${it.sub.media} alt="내 풀이" />`
+      ${it.sub ? html`${O.forParent(it) ? html`<div class="tip"><${Emo} name="Eyes" size=${22} /><div><b>부모 확인</b> · 아빠·엄마가 직접 보고 채점해 줄 거예요.</div></div>` : html`<div class="tip"><${Emo} name="Hourglass done" size=${22} /><div>제출했어요. 채점을 기다리는 중이에요.</div></div>`}<${Pic} id=${it.sub.media} alt="내 풀이" />`
         : html`<div class="tiny muted">아래 칸에 풀이와 답을 써요. 공책에 풀었다면 마지막 답만 써도 돼요.</div>
           <${DrawPad} busy=${busy} ratio=${0.55} minInk=${8} submitLabel="풀이 제출하기" inkMsg="풀이나 답을 써 주세요!" onSave=${submit} />`}
     </div>
@@ -201,12 +201,14 @@ export function OatCard({ kid }) {
   const toPick = O.pagesToPick(kid);
   const due = O.dueItems(kid, today);
   const left = due.filter((it) => !it.sub);
-  const grading = O.waitingGrade(kid).length;
+  const waiting = O.waitingGrade(kid);
+  const held = waiting.filter(O.forParent).length;
+  const grading = waiting.length - held;
   const next = O.upcoming(kid, today).length;
-  if (!toPick.length && !due.length && !grading && !next) return null;
+  if (!toPick.length && !due.length && !grading && !held && !next) return null;
   return html`<section class="card tight oat-strip" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:none">
     <div class="row" style="gap:10px;align-items:center;flex:1 1 220px;min-width:0"><${Emo} name="Memo" size=${28} /><div class="grow" style="min-width:0"><b>오답노트</b>
-      <div class="tiny muted">${[left.length ? `이번 주말 다시 풀 문제 ${left.length}개 (다 풀면 +${O.OAT_REWARD})` : due.length ? '이번 주말 문제 모두 제출!' : next ? `다음 주말에 풀 문제 ${next}개` : '', grading ? `채점 기다리는 중 ${grading}개` : ''].filter(Boolean).join(' · ')}</div></div></div>
+      <div class="tiny muted">${[left.length ? `이번 주말 다시 풀 문제 ${left.length}개 (다 풀면 +${O.OAT_REWARD})` : due.length ? '이번 주말 문제 모두 제출!' : next ? `다음 주말에 풀 문제 ${next}개` : '', grading ? `채점 기다리는 중 ${grading}개` : '', held ? `부모 확인 ${held}개` : ''].filter(Boolean).join(' · ')}</div></div></div>
     <div class="row wrap" style="gap:8px">
       ${toPick.length > 0 && html`<button class="btn sm" onClick=${() => setOpen('pick')}><${Icon} name="square-pen" size=${16} />틀린 문제 고르기 ${toPick.length}</button>`}
       ${due.length > 0 && html`<button class=${'btn sm' + (left.length ? ' primary' : '')} onClick=${() => setOpen('retry')}><${Icon} name="pencil" size=${16} />다시 풀기 ${due.length - left.length}/${due.length}</button>`}
@@ -219,7 +221,7 @@ export function OatCard({ kid }) {
       <div class="tiny muted" style="margin-bottom:8px">모두 제출하면 달란트 +${O.OAT_REWARD} · 다 풀어야 펫 간식·펫 월드가 열려요</div>
       <div class="stack" style="gap:8px">${due.map((it) => html`<button key=${it.id} class="list-row" style="text-align:left;width:100%" onClick=${() => { setOpen(null); setRetry(it); }}>
         <${Icon} name=${it.sub ? 'circle-check' : 'pencil'} size=${18} /><div class="grow small">${O.itemLabel(it)}</div>
-        ${it.sub ? html`<span class="badge good">제출함</span>` : html`<span class="badge warn">풀기</span>`}</button>`)}</div>
+        ${it.sub ? (O.forParent(it) ? html`<span class="badge warn">부모 확인</span>` : html`<span class="badge good">제출함</span>`) : html`<span class="badge warn">풀기</span>`}</button>`)}</div>
     <//>`}
     ${pick && html`<${OatPicker} kid=${kid} page=${pick} by=${kid.id} onClose=${() => setPick(null)} />`}
     ${retry && html`<${OatRetry} kid=${kid} item=${retry} onClose=${() => setRetry(null)} />`}
@@ -233,6 +235,7 @@ function GradeCard({ kid, it }) {
   return html`<div class="card flat" style="padding:12px">
     <div class="row wrap" style="gap:6px;align-items:center"><b class="small grow">${O.itemLabel(it)}</b>
       ${it.parent && html`<span class="badge warn">부모 채점</span>`}
+      ${!it.parent && it.sub && it.sub.hold && html`<span class="badge warn">부모 확인${it.sub.hold.why ? ` · ${it.sub.hold.why}` : ''}</span>`}
       <span class="tiny muted">${it.sub ? `${new Date(it.sub.at).getMonth() + 1}/${new Date(it.sub.at).getDate()} 제출 · ${it.sub.round || 1}번째` : ''}</span></div>
     <div class="grid g-2" style="gap:10px;margin-top:8px">
       <div><div class="tiny muted">문제</div><${Pic} id=${it.media} /></div>
@@ -264,7 +267,7 @@ export function OatAdmin({ kid }) {
     <section class="card">
       <div class="card-h"><${Emo} name="Memo" size=${28} /><div class="grow"><h2>오답노트</h2><div class="muted small">풀기 전 사진 → 채점 후 틀린 문제 고르기 → 다음 주 주말에 다시 풀기 (다 풀면 +${O.OAT_REWARD})</div></div></div>
       <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/oatPhoto`, e.target.checked)} />수학 숙제 타이머를 켤 때 풀기 전 사진 찍기</label>
-      <div class="tiny muted" style="margin-top:6px">쪽 사진은 2주 뒤 자동으로 지워져요. 정답이 저장된 문제는 Aside가 주말 저녁에 채점하고, 정답이 없거나 '부모 채점' 표시된 문제는 여기서 채점해 주세요.</div>
+      <div class="tiny muted" style="margin-top:6px">쪽 사진은 2주 뒤 자동으로 지워져요. 정답이 저장된 문제는 Aside가 주말 저녁에 채점하고, 정답이 없거나 '부모 채점' 표시된 문제, Aside가 애매해서 넘긴 '부모 확인' 문제는 여기서 채점해 주세요.</div>
     </section>
 
     <section class="card">
