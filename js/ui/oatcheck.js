@@ -9,7 +9,7 @@ import * as AI from '../airead.js';
 import { composeCell, splitCell } from '../answer.js';
 
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
-const SYMS = ['/', '와', '<', '>', '=', '≤', '≥', '²', '³', 'π', '√', '∠', '°', '±'];
+const SYMS = ['-', '(', ')', '/', '와', '<', '>', '=', '≤', '≥', '²', '³', 'π', '√', '∠', '°', '±'];
 const ST_UI = {
   ok: { c: '#15803D', bg: '#F0FDF4', t: '맞음' },
   bad: { c: '#BE123C', bg: '#FFF1F2', t: '다시' },
@@ -19,6 +19,7 @@ const ST_UI = {
 // 사진에서 읽은 칸 표시 (채점 전)
 const AI_UI = {
   read: { c: '#B45309', bg: '#FFFBEB', t: '📷 읽음 · 책과 같은지 봐요' },
+  guess: { c: '#C2410C', bg: '#FFEDD5', t: '📷 확인 필요 · 틀린 글자만 고쳐요' },
   miss: { c: '#9F1239', bg: '#FFF7ED', t: '📷 잘 안 보여요 · 직접 적어요' }
 };
 
@@ -37,8 +38,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   // 사진으로 답 읽기 (AI). 안 되면 지금처럼 직접 적어서 채점 (Plan B)
   const [ai, setAi] = useState(null);
   const [aiBusy, setAiBusy] = useState('');
-  const [aiK, setAiK] = useState({}); // 문제키: read(사진에서 읽음) · miss(잘 안 보임)
+  const [aiK, setAiK] = useState({}); // 문제키: read(확실) · guess(후보) · miss(잘 안 보임)
   const fileRef = useRef(null);
+  const aiImgRef = useRef(new Map()); // 문제키 → 1차 판독에 쓴 사진 base64 (2단계 재검증용)
   const inpRef = useRef(inp); inpRef.current = inp;
   useEffect(() => { let on = true; AI.aiStatus().then((r) => on && setAi(r)).catch(() => {}); return () => { on = false; }; }, []);
   function togglePen() { const v = !pen; setPen(v); try { localStorage.setItem('kq2_pen', v ? '1' : '0'); } catch (_) {} if (focus.current && focus.current.el) { try { focus.current.el.blur(); } catch (_) {} } }
@@ -110,21 +112,34 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   async function readPhotos(files) {
     const list = [...(files || [])].slice(0, 4);
     if (!list.length) return;
-    let nRead = 0, err = '';
+    let nRead = 0, nGuess = 0, err = '';
     const miss = new Set();
     for (let k = 0; k < list.length; k++) {
       setAiBusy(list.length > 1 ? `사진 ${k + 1}/${list.length} 읽는 중…` : '사진 읽는 중… (10~30초)');
-      // 아직 안 적은 칸만 (맞은 문제·잠긴 문제·이미 적은 답은 건드리지 않음)
       const cur = inpRef.current;
       const todo = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b }))).filter((it) => !it.hold && !stOf(it).done && !(cur[it.key] || []).some(filled));
       if (!todo.length) break;
       let r;
       try { r = await AI.readPhoto(list[k], todo, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', ') }); } catch (_) { r = { error: 'fail' }; }
       if (r.error) { err = r.error; break; }
-      const got = Object.entries(r.read);
-      setInp((o) => { const n = { ...o }; for (const [key, v] of got) if (!(o[key] || []).some(filled)) n[key] = v; return n; });
-      setAiK((m) => { const n = { ...m }; for (const [key] of got) n[key] = 'read'; for (const key of r.miss) if (n[key] !== 'read') n[key] = 'miss'; return n; });
-      nRead += got.length; r.miss.forEach((x) => miss.add(x));
+      const got = Object.entries(r.read || {});
+      const guesses = Object.entries(r.guess || {});
+      setInp((o) => {
+        const n = { ...o };
+        for (const [key, v] of [...got, ...guesses]) if (!(o[key] || []).some(filled)) n[key] = v;
+        return n;
+      });
+      setAiK((m) => {
+        const n = { ...m };
+        for (const [key] of got) n[key] = 'read';
+        for (const [key] of guesses) if (n[key] !== 'read') n[key] = 'guess';
+        for (const key of r.miss || []) if (!n[key]) n[key] = 'miss';
+        return n;
+      });
+      if (r.img) {
+        for (const [key] of [...got, ...guesses]) aiImgRef.current.set(key, r.img);
+      }
+      nRead += got.length; nGuess += guesses.length; (r.miss || []).forEach((x) => miss.add(x));
     }
     setAiBusy('');
     if (err) {
@@ -132,10 +147,16 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       if (err === 'off' || err === 'key') setAi((a) => ({ ...(a || {}), on: false }));
       return;
     }
-    if (nRead) { sfx('good'); toast(`사진에서 답 ${nRead}개를 읽었어요. 노란 칸이 책에 쓴 답과 같은지 보고 채점해요${miss.size ? ` · 잘 안 보인 ${miss.size}개는 직접 적어요` : ''} · 다음 쪽이 있으면 "다음 쪽 찍기"를 눌러요`, 'Memo', 5500); }
-    else toast(miss.size ? `답이 잘 안 보였어요 (${miss.size}개). 직접 적어서 채점해요` : '사진에서 읽은 답이 없어요. 쪽 전체가 밝고 크게 보이게 다시 찍거나 직접 적어요', 'Thinking face', 4500);
+    if (nRead + nGuess) {
+      sfx('good');
+      const parts = [];
+      if (nRead) parts.push(`확실 ${nRead}개`);
+      if (nGuess) parts.push(`확인 필요 ${nGuess}개`);
+      if (miss.size) parts.push(`안 보임 ${miss.size}개`);
+      toast(`사진에서 답을 읽었어요 (${parts.join(' · ')}). 책과 같은지 보고 채점을 눌러요`, 'Memo', 5500);
+    } else toast(miss.size ? `답이 잘 안 보였어요 (${miss.size}개). 직접 적어서 채점해요` : '사진에서 읽은 답이 없어요. 쪽 전체가 밝고 크게 보이게 다시 찍거나 직접 적어요', 'Thinking face', 4500);
   }
-  function grade() {
+  async function grade() {
     // 범위 밖 문제는 비워서 채점 (안 푼 문제)
     const use = {};
     // 틀려서 잠긴 문제는 ✗를 눌러 다시 적은 것만 채점
@@ -148,7 +169,36 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const pc = OC.precheck(sheet, q, use, rng);
     for (const it of [...pc.part, ...pc.fmt]) delete use[it.key];
     setBusy(true);
-    const nq = OC.gradeRound(sheet, q, use, rng);
+    let nq = OC.gradeRound(sheet, q, use, rng);
+    // 2단계 AI 정밀 재확인: 사진으로 읽은 문제 중 1차에서 틀리게 나온 항목만 사진과 정답을 워커에서 대조
+    const badPhoto = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b })))
+      .filter((it) => nq[it.key] && nq[it.key].st === 'bad' && aiImgRef.current.has(it.key) && (use[it.key] || []).some(filled));
+    let fixedN = 0;
+    if (badPhoto.length && ai && ai.on) {
+      setAiBusy(`필기 정밀 재확인 중… (${badPhoto.length}개)`);
+      const byImg = new Map();
+      for (const it of badPhoto) {
+        const im = aiImgRef.current.get(it.key);
+        if (!byImg.has(im)) byImg.set(im, []);
+        const kidRead = (use[it.key] || []).map((v) => (Array.isArray(v) ? v.join(', ') : v)).filter(Boolean).join(' / ');
+        byImg.get(im).push({ ...it, kidRead });
+      }
+      const patched = {};
+      for (const [im, group] of byImg.entries()) {
+        const vr = await AI.verifyPhoto(im, group, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', ') });
+        if (vr.ok && vr.fixed) Object.assign(patched, vr.fixed);
+      }
+      const pKeys = Object.keys(patched);
+      if (pKeys.length) {
+        for (const k of pKeys) use[k] = patched[k];
+        setInp((o) => ({ ...o, ...patched }));
+        nq = OC.gradeRound(sheet, q, use, rng);
+        fixedN = pKeys.length;
+      }
+      // 재확인 끝난 키는 중복 호출 방지
+      for (const it of badPhoto) aiImgRef.current.delete(it.key);
+      setAiBusy('');
+    }
     setQ(nq);
     // 다시 적기로 연 문제 중 아직 비어 있는 것만 계속 열어 둠
     setReopen((r) => Object.fromEntries(Object.keys(r).filter((k) => !(use[k] || []).some(filled)).map((k) => [k, true])));
@@ -158,8 +208,8 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     if (pc.part.length) msg.push(`빈 칸이 남았어요: ${pc.part.map(OC.nm).join(', ')} (빈 칸을 채우고 다시 채점)`);
     if (pc.fmt.length) msg.push(`대분수는 띄어 써요 (예: 1 1/4): ${pc.fmt.map(OC.nm).join(', ')}`);
     if (msg.length) { sfx('bad'); toast(msg.join(' · '), 'Thinking face', 4200); }
-    else if (ns.bad) { sfx('bad'); vibrate(30); toast(`다시 풀어 볼 문제 ${ns.bad}개! ✗를 눌러 지우고 다시 적어요`, 'Thinking face', 3200); }
-    else if (ns.pass) { sfx('good'); vibrate(15); toast('입력한 문제 모두 통과!', 'Party popper'); }
+    else if (ns.bad) { sfx('bad'); vibrate(30); toast(`${fixedN ? `필기 재확인으로 ${fixedN}개 보정 · ` : ''}다시 풀어 볼 문제 ${ns.bad}개! ✗를 눌러 지우고 다시 적어요`, 'Thinking face', 3600); }
+    else if (ns.pass) { sfx('good'); vibrate(15); toast(fixedN ? `필기 재확인으로 ${fixedN}개 보정 · 모두 통과!` : '입력한 문제 모두 통과!', 'Party popper'); }
     setBusy(false);
   }
   function finish() {
