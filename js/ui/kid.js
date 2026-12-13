@@ -6,6 +6,7 @@ import { VocabTab } from './vocab.js';
 import { TalkView, Avatar } from './talk.js';
 import { PetWorld, worldUsage } from './world.js';
 import { KidPinSetModal } from './kidlock.js';
+import { OatCard } from './oat.js';
 import * as M from '../model.js';
 import { unreadCount } from '../members.js';
 import { FOODS, REWARDS } from '../../data/shop.js';
@@ -162,7 +163,7 @@ function Home({ kid, pet, setTab }) {
       <${WeatherCard} compact=${true} />
       <${Seg} items=${panels} value=${panel} onChange=${setPanel} cls="block" />
       <div class="panel">
-        ${panel === 'tasks' && html`<div class="stack" style="gap:10px;height:100%">${tasksCard}${vocabCard}</div>`}
+        ${panel === 'tasks' && html`<div class="stack" style="gap:10px;height:100%">${tasksCard}<${OatCard} kid=${kid} />${vocabCard}</div>`}
         ${panel === 'creative' && creativeCard}
         ${panel === 'day' && scheduleCard}
       </div>
@@ -172,6 +173,7 @@ function Home({ kid, pet, setTab }) {
 
   return html`<div class="home fit fade-in">
     ${hero}
+    <${OatCard} kid=${kid} />
     <div class="home-grid">
       ${tasksCard}
       <div class="col">${creativeCard}${vocabCard}</div>
@@ -296,7 +298,7 @@ function PetRoom({ kid, openWorld }) {
     </section>`;
   const shopCard = html`<section class="card fill">
         <div class="card-h"><${Emo} name="Shortcake" size=${28} /><div class="grow"><h2>먹이 상점</h2><div class="muted small">달란트로 먹이를 주면 펫이 자라요</div></div></div>
-        ${gate.locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학·구몬 먼저!</b> ${gate.weekend ? '이번 주 수학·구몬 숙제(밀린 것 포함)' : '오늘 수학·구몬 숙제'}를 끝내면 간식을 줄 수 있어요.</div></div>`}
+        ${gate.locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학·구몬 먼저!</b> ${M.gateText(gate)}를 끝내면 간식을 줄 수 있어요.</div></div>`}
         <div class="card-body"><div class="food-grid">
           ${FOODS.map((f) => html`<button key=${f.id} class=${'food ' + (bal < f.cost ? 'locked' : '')} onClick=${(e) => feed(f, e)}>
             ${pet.species.fav === f.id && html`<span class="fav badge bad" title="최애 간식">♥</span>`}

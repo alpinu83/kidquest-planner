@@ -1,0 +1,297 @@
+// 오답노트 화면: 풀기 전 쪽 사진 찍기 · 틀린 문제 고르기 · 주말 다시 풀기 · 부모 채점
+import { html, useState, useEffect, useRef, Icon, Emo, Modal, toast, celebrate } from './core.js';
+import * as O from '../oat.js';
+import * as db from '../store.js';
+import { compressImage, todayKey, addDays, sfx, vibrate } from '../util.js';
+import { DrawPad } from './missions.js';
+
+const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
+const PARENT_LABEL = '직접 만드는 문제 (답이 여러 개일 수 있어서 부모님이 채점)';
+
+function useMedia(id) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => { let on = true; setSrc(null); if (id) db.getMedia(id).then((v) => on && setSrc(v)); return () => { on = false; }; }, [id]);
+  return src;
+}
+function Pic({ id, alt = '', style = '' }) {
+  const src = useMedia(id);
+  return src ? html`<img src=${src} alt=${alt} style=${'display:block;width:100%;border-radius:12px;border:1px solid var(--line);background:#fff;' + style} />`
+    : html`<div class="muted small" style="padding:18px;text-align:center;border:1px dashed var(--line);border-radius:12px">${id ? '사진 불러오는 중…' : '사진 없음'}</div>`;
+}
+
+// ---------- 1) 풀기 전 쪽 사진 찍기 (수학 타이머를 처음 켤 때) ----------
+export function OatCapture({ kid, date, task, onDone, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const [shots, setShots] = useState(() => O.pagesFor(kid, date, task.id).length);
+  const b = O.bookInfo(task);
+  async function onFile(e) {
+    const files = Array.from((e.target.files) || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setBusy(true);
+    try {
+      for (const f of files) {
+        const url = await compressImage(f, 2000, 0.72);
+        await O.savePage(kid.id, date, task, url, kid.id);
+        setShots((n) => n + 1);
+      }
+      sfx('good');
+    } catch (_) {
+      toast('사진을 저장하지 못했어요. 인터넷 연결을 확인하고 다시 찍어 주세요', 'Thinking face', 3200);
+    }
+    setBusy(false);
+  }
+  return html`<${Modal} title="풀기 전에 사진 찍기" icon="Video camera" onClose=${onClose}>
+    <div class="stack" style="gap:14px">
+      <div class="tip"><${Emo} name="Memo" size=${22} /><div><b>${task.title}</b><br />오늘 풀 쪽을 <b>풀기 전에</b> 찍어 주세요.${b.pages.length ? ` (${b.pages.length}쪽)` : ''} 틀린 문제를 오답노트에 넣을 때 써요.</div></div>
+      <label class=${'btn primary lg block' + (busy ? ' disabled' : '')} style="cursor:pointer">
+        <${Icon} name="camera" size=${20} />${busy ? '저장 중…' : shots ? '한 장 더 찍기' : '사진 찍기'}
+        <input type="file" accept="image/*" capture="environment" class="sr" disabled=${busy} onChange=${onFile} />
+      </label>
+      <div class="row between"><span class="small">${shots ? `찍은 사진 ${shots}장` : '아직 찍은 사진이 없어요'}</span>
+        <label class="small muted" style="cursor:pointer;text-decoration:underline">앨범에서 고르기<input type="file" accept="image/*" multiple class="sr" disabled=${busy} onChange=${onFile} /></label></div>
+      <button class="btn lg block" disabled=${busy || !shots} onClick=${onDone}><${Icon} name="timer" size=${18} />다 찍었어요, 타이머 시작</button>
+      <button class="btn sm" style="align-self:center;opacity:.75" disabled=${busy} onClick=${() => { O.skipPhoto(kid.id, date, task); onDone(); }}>사진 없이 시작 (부모님께 표시돼요)</button>
+    </div>
+  <//>`;
+}
+
+// ---------- 2) 틀린 문제 고르기 ----------
+function BoxImage({ src, box, setBox }) {
+  const ref = useRef(null);
+  const st = useRef(null);
+  const clamp = (v) => Math.max(0, Math.min(1, v));
+  const rel = (e) => { const r = ref.current.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)]; };
+  function down(e) { e.preventDefault(); ref.current.setPointerCapture(e.pointerId); st.current = rel(e); setBox({ x: st.current[0], y: st.current[1], w: 0, h: 0 }); }
+  function move(e) {
+    if (!st.current) return;
+    const [x, y] = rel(e); const [sx, sy] = st.current;
+    setBox({ x: Math.min(x, sx), y: Math.min(y, sy), w: Math.abs(x - sx), h: Math.abs(y - sy) });
+  }
+  function up() { st.current = null; setBox((b) => (b && b.w > 0.03 && b.h > 0.015 ? b : null)); }
+  return html`<div ref=${ref} style="position:relative;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:12px;overflow:hidden;border:1px solid var(--line)"
+      onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
+    <img src=${src} alt="쪽 사진" draggable="false" style="display:block;width:100%;pointer-events:none" />
+    ${box && html`<div style=${`position:absolute;left:${box.x * 100}%;top:${box.y * 100}%;width:${box.w * 100}%;height:${box.h * 100}%;border:3px solid #E11D48;background:rgba(225,29,72,.10);border-radius:6px;box-shadow:0 0 0 9999px rgba(0,0,0,.18)`}></div>`}
+  </div>`;
+}
+async function cropData(src, b, maxW = 1400) {
+  const im = new Image();
+  im.src = src;
+  await im.decode();
+  const sx = Math.round(b.x * im.naturalWidth), sy = Math.round(b.y * im.naturalHeight);
+  const sw = Math.max(8, Math.round(b.w * im.naturalWidth)), sh = Math.max(8, Math.round(b.h * im.naturalHeight));
+  const sc = Math.min(1, maxW / sw);
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * sc); c.height = Math.round(sh * sc);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(im, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
+export function OatPicker({ kid, page, by, onClose }) {
+  const src = useMedia(page.id);
+  const [box, setBox] = useState(null);
+  const [pg, setPg] = useState(page.pages && page.pages.length === 1 ? String(page.pages[0]) : '');
+  const [no, setNo] = useState('');
+  const [own, setOwn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const live = O.pagesOf(kid).find((p) => p.id === page.id) || page;
+  const saved = O.itemsFromPage(kid, page.id);
+  async function save() {
+    if (!box) return toast('틀린 문제를 손가락으로 끌어서 네모로 감싸 주세요', 'Thinking face');
+    if (!pg) return toast('몇 쪽인지 골라 주세요', 'Thinking face');
+    if (!O.normNo(no)) return toast('문제 번호를 적어 주세요', 'Thinking face');
+    setBusy(true);
+    try {
+      const url = await cropData(src, box);
+      await O.addItem(kid.id, page, { pageNo: pg, no, dataUrl: url, parentMade: own, by });
+      sfx('good'); vibrate(10);
+      toast(`${pg}쪽 ${O.normNo(no)}번을 오답노트에 넣었어요`, 'Memo');
+      setBox(null); setNo(''); setOwn(false);
+    } catch (_) {
+      toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요', 'Thinking face');
+    }
+    setBusy(false);
+  }
+  function finish(none) {
+    O.setPageDone(kid.id, page.id, true);
+    toast(none ? '틀린 문제 없음! 멋져요' : '다 골랐어요. 다음 주 주말에 다시 풀어요', none ? 'Party popper' : 'Memo');
+    onClose();
+  }
+  return html`<${Modal} title="틀린 문제 고르기" icon="Memo" wide=${true} onClose=${onClose}>
+    <div class="stack" style="gap:12px">
+      <div class="small"><b>${page.book}${page.part ? ' · ' + page.part : ''}</b> <span class="muted">${md(page.date)} 숙제 · ${page.title}</span></div>
+      <div class="tip small"><${Emo} name="Thinking face" size=${20} /><div>채점이 끝난 교재를 보면서, 틀린 문제를 사진에서 <b>손가락으로 끌어 네모로</b> 감싸요. 문제 글과 그림이 다 들어가게 해 주세요.</div></div>
+      ${src ? html`<${BoxImage} src=${src} box=${box} setBox=${setBox} />` : html`<${Pic} id=${null} />`}
+      <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
+        ${box && saved.length === 0 && html`<div class="tiny muted">네모를 다시 그리면 바뀌어요</div>`}
+        <div class="row wrap" style="gap:6px;align-items:center"><b class="small" style="min-width:34px">쪽</b>
+          ${page.pages && page.pages.length ? page.pages.map((p) => html`<button key=${p} class=${'btn sm' + (String(p) === pg ? ' primary' : '')} style="height:34px;padding:0 10px" onClick=${() => setPg(String(p))}>${p}</button>`)
+            : html`<input class="input" style="width:110px;height:38px" inputmode="numeric" placeholder="예: 123" value=${pg} onInput=${(e) => setPg(e.target.value.replace(/[^0-9]/g, ''))} />`}
+        </div>
+        <div class="row" style="gap:6px;align-items:center"><b class="small" style="min-width:34px">번호</b>
+          <input class="input" style="width:140px;height:38px" placeholder="예: 7 또는 8(1)" value=${no} onInput=${(e) => setNo(e.target.value)} />
+          <button class="btn primary" style="margin-left:auto" disabled=${busy || !src} onClick=${save}><${Icon} name="plus" size=${18} />${busy ? '저장 중…' : '오답노트에 넣기'}</button>
+        </div>
+        <label class="row small" style="gap:6px"><input type="checkbox" checked=${own} onChange=${(e) => setOwn(e.target.checked)} />${PARENT_LABEL}</label>
+      </div>
+      ${saved.length > 0 && html`<div class="stack" style="gap:6px"><b class="small">이 사진에서 넣은 문제 ${saved.length}개</b>
+        <div class="row wrap" style="gap:8px">${saved.map((it) => html`<div key=${it.id} class="card flat tight" style="width:150px;padding:6px">
+          <${Pic} id=${it.media} style="max-height:90px;object-fit:contain" />
+          <div class="row tiny" style="margin-top:4px;gap:4px"><span class="grow">${it.page}쪽 ${it.no}번${it.parent ? ' · 부모채점' : ''}</span>
+            <button class="icon-btn sm" title="빼기" onClick=${() => O.deleteItem(kid.id, it)}><${Icon} name="x" size=${14} /></button></div>
+        </div>`)}</div></div>`}
+      <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+        ${live.status === 'done' ? html`<span class="badge good">다 고른 사진</span><button class="btn" onClick=${onClose}>닫기</button>`
+          : saved.length ? html`<button class="btn primary" onClick=${() => finish(false)}><${Icon} name="check" size=${18} />다 골랐어요</button>`
+            : html`<button class="btn" onClick=${() => finish(true)}>틀린 문제 없음</button>`}
+      </div>
+    </div>
+  <//>`;
+}
+
+function PageList({ kid, pages, onPick }) {
+  if (!pages.length) return html`<div class="muted small">고를 사진이 없어요</div>`;
+  return html`<div class="stack" style="gap:8px">${pages.map((p) => {
+    const n = O.itemsFromPage(kid, p.id).length;
+    return html`<button key=${p.id} class="list-row" style="text-align:left;width:100%" onClick=${() => onPick(p)}>
+      <${Icon} name="image" size=${18} />
+      <div class="grow" style="min-width:0"><div class="small bold" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${md(p.date)} · ${p.title}</div>
+        <div class="tiny muted">${p.book}${n ? ` · 넣은 문제 ${n}개` : ''}</div></div>
+      ${p.status === 'done' ? html`<span class="badge good">완료</span>` : html`<span class="badge warn">고르기</span>`}
+    </button>`;
+  })}</div>`;
+}
+
+// ---------- 3) 주말 다시 풀기 ----------
+export function OatRetry({ kid, item, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const it = O.itemsOf(kid).find((x) => x.id === item.id) || item;
+  async function submit(url) {
+    setBusy(true);
+    try {
+      const got = await O.submitRetry(kid.id, it, url);
+      sfx('coin'); vibrate(15);
+      if (got > 0) { celebrate(1.4); toast(`이번 주 오답 다시 풀기 끝! 달란트 +${got}`, 'Coin', 3500); } else toast('제출했어요! 채점을 기다려요', 'Memo');
+      onClose();
+    } catch (_) {
+      setBusy(false);
+      toast('제출하지 못했어요. 인터넷 연결을 확인해 주세요', 'Thinking face');
+    }
+  }
+  return html`<${Modal} title="오답 다시 풀기" icon="Memo" wide=${true} onClose=${onClose}>
+    <div class="stack" style="gap:10px">
+      <div class="small"><b>${O.itemLabel(it)}</b>${it.last && it.last.ok === false ? html` <span class="badge bad">지난번에 다시 틀렸어요</span>` : ''}</div>
+      <${Pic} id=${it.media} alt="문제" style="max-height:38vh;object-fit:contain" />
+      ${it.sub ? html`<div class="tip"><${Emo} name="Hourglass done" size=${22} /><div>제출했어요. 채점을 기다리는 중이에요.</div></div><${Pic} id=${it.sub.media} alt="내 풀이" />`
+        : html`<div class="tiny muted">아래 칸에 풀이와 답을 써요. 공책에 풀었다면 마지막 답만 써도 돼요.</div>
+          <${DrawPad} busy=${busy} ratio=${0.55} minInk=${8} submitLabel="풀이 제출하기" inkMsg="풀이나 답을 써 주세요!" onSave=${submit} />`}
+    </div>
+  <//>`;
+}
+
+// ---------- 아이 홈 카드 ----------
+export function OatCard({ kid }) {
+  const [open, setOpen] = useState(null); // 'pick' | 'retry'
+  const [pick, setPick] = useState(null);
+  const [retry, setRetry] = useState(null);
+  const today = todayKey(0);
+  const toPick = O.pagesToPick(kid);
+  const due = O.dueItems(kid, today);
+  const left = due.filter((it) => !it.sub);
+  const grading = O.waitingGrade(kid).length;
+  const next = O.upcoming(kid, today).length;
+  if (!toPick.length && !due.length && !grading && !next) return null;
+  return html`<section class="card tight oat-strip" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:none">
+    <div class="row" style="gap:10px;align-items:center;flex:1 1 220px;min-width:0"><${Emo} name="Memo" size=${28} /><div class="grow" style="min-width:0"><b>오답노트</b>
+      <div class="tiny muted">${[left.length ? `이번 주말 다시 풀 문제 ${left.length}개 (다 풀면 +${O.OAT_REWARD})` : due.length ? '이번 주말 문제 모두 제출!' : next ? `다음 주말에 풀 문제 ${next}개` : '', grading ? `채점 기다리는 중 ${grading}개` : ''].filter(Boolean).join(' · ')}</div></div></div>
+    <div class="row wrap" style="gap:8px">
+      ${toPick.length > 0 && html`<button class="btn sm" onClick=${() => setOpen('pick')}><${Icon} name="square-pen" size=${16} />틀린 문제 고르기 ${toPick.length}</button>`}
+      ${due.length > 0 && html`<button class=${'btn sm' + (left.length ? ' primary' : '')} onClick=${() => setOpen('retry')}><${Icon} name="pencil" size=${16} />다시 풀기 ${due.length - left.length}/${due.length}</button>`}
+    </div>
+    ${open === 'pick' && html`<${Modal} title="틀린 문제 고르기" icon="Memo" onClose=${() => setOpen(null)}>
+      <div class="tiny muted" style="margin-bottom:8px">채점이 끝난 숙제를 골라요. 사진은 2주 동안 보관돼요.</div>
+      <${PageList} kid=${kid} pages=${toPick} onPick=${(p) => { setOpen(null); setPick(p); }} />
+    <//>`}
+    ${open === 'retry' && html`<${Modal} title="이번 주말 오답 다시 풀기" icon="Memo" onClose=${() => setOpen(null)}>
+      <div class="tiny muted" style="margin-bottom:8px">모두 제출하면 달란트 +${O.OAT_REWARD} · 다 풀어야 펫 간식·펫 월드가 열려요</div>
+      <div class="stack" style="gap:8px">${due.map((it) => html`<button key=${it.id} class="list-row" style="text-align:left;width:100%" onClick=${() => { setOpen(null); setRetry(it); }}>
+        <${Icon} name=${it.sub ? 'circle-check' : 'pencil'} size=${18} /><div class="grow small">${O.itemLabel(it)}</div>
+        ${it.sub ? html`<span class="badge good">제출함</span>` : html`<span class="badge warn">풀기</span>`}</button>`)}</div>
+    <//>`}
+    ${pick && html`<${OatPicker} kid=${kid} page=${pick} by=${kid.id} onClose=${() => setPick(null)} />`}
+    ${retry && html`<${OatRetry} kid=${kid} item=${retry} onClose=${() => setRetry(null)} />`}
+  </section>`;
+}
+
+// ---------- 4) 부모 관리: 오답노트 ----------
+function GradeCard({ kid, it }) {
+  const [ans, setAns] = useState(undefined);
+  useEffect(() => { let on = true; O.answerOf(it).then((a) => on && setAns(a)); return () => { on = false; }; }, [it.id, it.book, it.page, it.no]);
+  return html`<div class="card flat" style="padding:12px">
+    <div class="row wrap" style="gap:6px;align-items:center"><b class="small grow">${O.itemLabel(it)}</b>
+      ${it.parent && html`<span class="badge warn">부모 채점</span>`}
+      <span class="tiny muted">${it.sub ? `${new Date(it.sub.at).getMonth() + 1}/${new Date(it.sub.at).getDate()} 제출 · ${it.sub.round || 1}번째` : ''}</span></div>
+    <div class="grid g-2" style="gap:10px;margin-top:8px">
+      <div><div class="tiny muted">문제</div><${Pic} id=${it.media} /></div>
+      <div><div class="tiny muted">아이 풀이</div><${Pic} id=${it.sub && it.sub.media} /></div>
+    </div>
+    <div class="row wrap" style="gap:8px;margin-top:10px;align-items:center">
+      <span class="small grow">정답: ${ans === undefined ? '확인 중…' : ans ? html`<b>${String(ans)}</b>${it.parent ? html` <span class="tiny muted">(예시 답)</span>` : ''}` : html`<span class="muted">저장된 정답 없음</span>`}</span>
+      <button class="btn" style="color:#BE123C" onClick=${() => { O.gradeItem(kid.id, it, false, 'parent'); toast('다음 주말에 다시 풀어요', 'Memo'); }}><${Icon} name="x" size=${18} />틀림</button>
+      <button class="btn primary" onClick=${() => { O.gradeItem(kid.id, it, true, 'parent'); sfx('good'); toast('졸업! 오답노트에서 빠져요', 'Party popper'); }}><${Icon} name="check" size=${18} />맞음</button>
+    </div>
+  </div>`;
+}
+
+export function OatAdmin({ kid }) {
+  const [pick, setPick] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+  const today = todayKey(0);
+  const on = O.oatOn(kid);
+  const grade = O.waitingGrade(kid);
+  const pages = O.pagesOf(kid);
+  const open = O.itemsOf(kid).filter((it) => it.status !== 'done');
+  const done = O.itemsOf(kid).filter((it) => it.status === 'done');
+  const skips = Object.entries((kid.oat || {}).skips || {}).filter(([d]) => d >= addDays(today, -14))
+    .flatMap(([d, m]) => Object.keys(m || {}).map((tid) => ({ d, tid }))).sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 8);
+  const titleOf = (d, tid) => (((kid.tasks || {})[d] || {})[tid] || {}).title || tid;
+  const byDue = {};
+  for (const it of open) if (!it.sub) (byDue[it.due] = byDue[it.due] || []).push(it);
+  return html`<div class="stack">
+    <section class="card">
+      <div class="card-h"><${Emo} name="Memo" size=${28} /><div class="grow"><h2>오답노트</h2><div class="muted small">풀기 전 사진 → 채점 후 틀린 문제 고르기 → 다음 주 주말에 다시 풀기 (다 풀면 +${O.OAT_REWARD})</div></div></div>
+      <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/oatPhoto`, e.target.checked)} />수학 숙제 타이머를 켤 때 풀기 전 사진 찍기</label>
+      <div class="tiny muted" style="margin-top:6px">쪽 사진은 2주 뒤 자동으로 지워져요. 정답이 저장된 문제는 Aside가 주말 저녁에 채점하고, 정답이 없거나 '부모 채점' 표시된 문제는 여기서 채점해 주세요.</div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><${Icon} name="circle-check" /><div class="grow"><h2>채점 기다리는 풀이 ${grade.length}개</h2></div></div>
+      ${grade.length ? html`<div class="stack" style="gap:10px">${grade.map((it) => html`<${GradeCard} key=${it.id} kid=${kid} it=${it} />`)}</div>` : html`<div class="muted small">없어요</div>`}
+    </section>
+
+    <section class="card">
+      <div class="card-h"><${Icon} name="image" /><div class="grow"><h2>쪽 사진 (최근 2주)</h2><div class="muted small">아이가 고르지 않았으면 여기서 틀린 문제를 골라 넣을 수 있어요</div></div></div>
+      <${PageList} kid=${kid} pages=${pages} onPick=${setPick} />
+      ${skips.length > 0 && html`<div class="tiny muted" style="margin-top:8px">사진 없이 시작: ${skips.map((s) => `${md(s.d)} ${titleOf(s.d, s.tid)}`).join(' · ')}</div>`}
+    </section>
+
+    <section class="card">
+      <div class="card-h"><${Icon} name="calendar-days" /><div class="grow"><h2>다시 풀 예정</h2><div class="muted small">남은 오답 ${open.length}개 · 졸업 ${done.length}개</div></div>
+        <button class="btn sm" onClick=${() => setShowAll(!showAll)}>${showAll ? '접기' : '전체 보기'}</button></div>
+      ${Object.keys(byDue).sort().map((d) => html`<div key=${d} class="small" style="margin-top:4px">${md(d)}(토)부터: <b>${byDue[d].length}문제</b> <span class="tiny muted">${byDue[d].map((it) => O.itemLabel(it)).slice(0, 4).join(' / ')}${byDue[d].length > 4 ? ' 외' : ''}</span></div>`)}
+      ${!open.length && html`<div class="muted small">없어요</div>`}
+      ${showAll && html`<div class="stack" style="gap:8px;margin-top:10px">${open.map((it) => html`<div key=${it.id} class="list-row" style="flex-wrap:wrap">
+        <div style="width:120px"><${Pic} id=${it.media} style="max-height:80px;object-fit:contain" /></div>
+        <div class="grow small" style="min-width:140px">${O.itemLabel(it)}<div class="tiny muted">${md(it.date)} 숙제 · ${it.sub ? '채점 대기' : md(it.due) + '(토)부터'}${it.rounds ? ` · ${it.rounds}번 풀었음` : ''}</div>
+          <label class="row tiny" style="gap:4px;margin-top:4px"><input type="checkbox" checked=${!!it.parent} onChange=${(e) => O.setParentMade(kid.id, it, e.target.checked)} />부모 채점 (직접 만드는 문제)</label></div>
+        <button class="icon-btn sm" title="오답노트에서 빼기" onClick=${() => { if (confirm('이 문제를 오답노트에서 뺄까요?')) O.deleteItem(kid.id, it); }}><${Icon} name="trash-2" size=${16} /></button>
+      </div>`)}</div>`}
+    </section>
+    ${pick && html`<${OatPicker} kid=${kid} page=${pick} by="parent" onClose=${() => setPick(null)} />`}
+  </div>`;
+}
+
+export const oatParentBadge = (kids) => kids.reduce((n, k) => n + O.waitingGrade(k).length, 0);

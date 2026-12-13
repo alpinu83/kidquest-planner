@@ -17,11 +17,13 @@ import qrcode from '../../vendor/qrcode.js';
 import * as I from '../ile.js';
 import { worldLimitMin, worldUsage } from './world.js';
 import { ROLL_DEFAULT_DAYS } from '../rollover.js';
+import { OatAdmin, oatParentBadge } from './oat.js';
 
 const SECTIONS = [
   { id: 'overview', label: '대시보드', short: '대시', icon: 'layout-dashboard' },
   { id: 'talk', label: '가족톡', short: '톡', icon: 'message-circle' },
   { id: 'homework', label: '숙제 관리', short: '숙제', icon: 'list-checks' },
+  { id: 'oat', label: '오답노트', short: '오답', icon: 'square-pen' },
   { id: 'report', label: '공부 리포트', short: '리포트', icon: 'chart-column' },
   { id: 'talents', label: '달란트', short: '달란트', icon: 'coins' },
   { id: 'schedule', label: '시간표', short: '시간표', icon: 'calendar-days' },
@@ -49,7 +51,8 @@ export function ParentApp({ sec = 'overview', setSec, onExit }) {
     if (!dev || isParentId(dev)) setMe(id); else sessionStorage.setItem('kq2_parent_me', id);
     setMeState(id);
   };
-  const navBadge = (id) => id === 'talk' && unread > 0 ? html`<span class="badge bad">${unread}</span>` : null;
+  const oatN = oatParentBadge(kids);
+  const navBadge = (id) => id === 'talk' && unread > 0 ? html`<span class="badge bad">${unread}</span>` : id === 'oat' && oatN > 0 ? html`<span class="badge warn">${oatN}</span>` : null;
 
   return html`<div class="shell" style="--accent:#4F46E5;--accent-soft:#EEF2FF;--accent-ink:#3730A3">
     <aside class="sidebar">
@@ -68,6 +71,7 @@ export function ParentApp({ sec = 'overview', setSec, onExit }) {
         ${sec === 'overview' && html`<${Overview} kids=${kids} go=${(s, id) => { setKidId(id); setSec(s); }} />`}
         ${sec === 'talk' && (me ? html`<${TalkView} me=${me} />` : html`<${WhoAmIParent} onPick=${pickMe} />`)}
         ${sec === 'homework' && kid && html`<${HomeworkAdmin} kid=${kid} />`}
+        ${sec === 'oat' && kid && html`<${OatAdmin} kid=${kid} />`}
         ${sec === 'report' && kid && html`<${ReportAdmin} kid=${kid} />`}
         ${sec === 'talents' && kid && html`<${TalentAdmin} kid=${kid} />`}
         ${sec === 'schedule' && kid && html`<${ScheduleAdmin} kid=${kid} />`}
@@ -76,7 +80,7 @@ export function ParentApp({ sec = 'overview', setSec, onExit }) {
       </div>
     </main>
     <nav class="tabbar">
-      ${SECTIONS.map((s) => html`<button key=${s.id} class=${'tab ' + (sec === s.id ? 'on' : '')} onClick=${() => setSec(s.id)}><${Icon} name=${s.icon} size=${21} />${s.short}${s.id === 'talk' && unread > 0 && html`<span class="tab-badge">${unread}</span>`}</button>`)}
+      ${SECTIONS.map((s) => html`<button key=${s.id} class=${'tab ' + (sec === s.id ? 'on' : '')} onClick=${() => setSec(s.id)}><${Icon} name=${s.icon} size=${21} />${s.short}${s.id === 'talk' && unread > 0 && html`<span class="tab-badge">${unread}</span>`}${s.id === 'oat' && oatN > 0 && html`<span class="tab-badge">${oatN}</span>`}</button>`)}
     </nav>
   </div>`;
 }
@@ -664,7 +668,7 @@ function MathGateRow({ kid }) {
     <span class="grow"></span>
     ${on && g.locked && !passed && html`<button class="btn sm" onClick=${() => { db.set(`kids/${kid.id}/limits/mathPass`, day); toast(`${kid.profile.name}: 오늘만 펫 간식·펫 월드를 열어 줬어요`, 'Wrapped gift'); }}>오늘만 풀어 주기</button>`}
     ${passed && html`<button class="btn sm" onClick=${() => db.set(`kids/${kid.id}/limits/mathPass`, null)}>다시 잠그기</button>`}
-    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 ? `${g.weekend ? '이번 주' : '오늘'} 수학·구몬 없음 · 열림` : g.locked ? (passed ? `오늘만 허용 중 · 수학·구몬 ${g.left.length}개 남음` : `잠김 · ${g.weekend ? '이번 주' : '오늘'} 수학·구몬 ${g.left.length}/${g.total}개 남음${g.overdue.length ? ` (밀린 것 ${g.overdue.length}개)` : ''} · ${g.left.map((t) => M.gateLabel(t)).slice(0, 3).join(', ')}`) : `${g.weekend ? '이번 주' : '오늘'} 수학·구몬 모두 완료 · 열림`}</div>
+    <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 && !g.oat ? `${g.weekend ? '이번 주' : '오늘'} 수학·구몬 없음 · 열림` : g.locked ? (passed ? `오늘만 허용 중 · ${M.gateText(g)} 남음` : `잠김 · ${g.weekend ? '이번 주' : '오늘'} ${M.gateText(g)} 남음${g.left.length ? ' · ' + g.left.map((t) => M.gateLabel(t)).slice(0, 3).join(', ') : ''}`) : `${g.weekend ? '이번 주' : '오늘'} 수학·구몬${g.weekend ? '·오답' : ''} 모두 완료 · 열림`}</div>
   </div>`;
 }
 function WorldLimitRow({ kid }) {

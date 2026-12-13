@@ -6,6 +6,8 @@ import { CATEGORIES } from '../../data/missions.js';
 import { E, uid, normalizeAnswer, speak, sfx, vibrate, compressImage, dayLabel, todayKey, addDays } from '../util.js';
 import * as SP from '../speech.js';
 import { SpeakTrainer } from './speak.js';
+import * as OAT from '../oat.js';
+import { OatCapture } from './oat.js';
 
 export function TaskList({ kid, date, editable = false, compact = false, allowKidAdd = false }) {
   // 지난 날짜를 열어도 반복 할 일(구몬·QT 등)이 보이게 (부모님이 나중에 체크할 수 있도록)
@@ -15,6 +17,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
   const run = M.runningTimer(kid);
   const [resetFor, setResetFor] = useState(null);
   const [recFor, setRecFor] = useState(null);
+  const [capFor, setCapFor] = useState(null);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!run) return;
@@ -28,6 +31,13 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
       sfx('good'); vibrate(15);
       toast(`공부 시간 ${M.fmtDur(sec)} 기록했어요`, 'Alarm clock');
     } else {
+      // 수학 숙제는 처음 시작할 때 풀기 전 쪽 사진부터 (오답노트용)
+      if (!M.timerElapsed(tm) && OAT.needsPhoto(kid, date, t)) { setCapFor(t); return; }
+      startNow(t);
+    }
+  }
+  function startNow(t) {
+    {
       const r = M.startTimer(kid.id, date, t);
       sfx('tap'); vibrate(10);
       toast(r.paused ? `'${r.paused}' 타이머는 멈추고 새로 시작해요` : '타이머 시작! 다 하면 정지를 누르세요', 'Alarm clock');
@@ -91,6 +101,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
       <button class="btn" onClick=${addOwn}><${Icon} name="plus" size=${18} />추가</button>
     </div>`}
     ${!compact && tasks.length > 0 && html`<div class="small muted" style="margin-top:10px">${doneN}/${tasks.length} 완료 · 모두 끝내면 보너스 +3 달란트</div>`}
+    ${capFor && html`<${OatCapture} kid=${kid} date=${date} task=${capFor} onClose=${() => setCapFor(null)} onDone=${() => { const t = capFor; setCapFor(null); startNow(t); }} />`}
     ${recFor && html`<${BookRecordModal} task=${recFor.t} mode=${recFor.mode} onClose=${() => setRecFor(null)} onSave=${(rec) => { if (recFor.mode === 'edit') { M.saveRecord(kid.id, date, recFor.t.id, rec); toast('기록을 고쳤어요', 'Memo'); } else { afterToggle(M.toggleTask(kid.id, date, recFor.t, { rec })); } setRecFor(null); }} />`}
     ${resetFor && html`<${Modal} title="공부 기록 초기화" icon="Alarm clock" onClose=${() => setResetFor(null)}>
       <div class="stack" style="gap:14px">
@@ -179,7 +190,7 @@ function DoneView({ done }) {
 }
 
 const COLORS = ['#171A2C', '#E11D48', '#F97316', '#EAB308', '#22C55E', '#0EA5E9', '#7C3AED', '#EC4899', '#8B5E3C', '#FFFFFF'];
-export function DrawPad({ onSave, busy }) {
+export function DrawPad({ onSave, busy, submitLabel = '작품 제출하기', ratio = 0.75, minInk = 40, inkMsg = '그림을 조금 더 그려 주세요!' }) {
   const ref = useRef(null);
   const [color, setColor] = useState(COLORS[0]);
   const [size, setSize] = useState(6);
@@ -193,7 +204,7 @@ export function DrawPad({ onSave, busy }) {
     const r = c.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     c.width = r.width * dpr;
-    c.height = r.width * 0.75 * dpr;
+    c.height = r.width * ratio * dpr;
     const ctx = c.getContext('2d');
     ctx.scale(dpr, dpr);
     ctx.fillStyle = '#fff';
@@ -241,7 +252,7 @@ export function DrawPad({ onSave, busy }) {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.restore();
   }
   function save() {
-    if (inked.current < 40) return toast('그림을 조금 더 그려 주세요!', 'Artist palette');
+    if (inked.current < minInk) return toast(inkMsg, 'Artist palette');
     const c = ref.current;
     const out = document.createElement('canvas');
     const scale = Math.min(1, 800 / c.width);
@@ -250,7 +261,7 @@ export function DrawPad({ onSave, busy }) {
     onSave(out.toDataURL('image/jpeg', 0.72));
   }
   return html`<div class="drawpad">
-    <canvas ref=${ref} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onPointerLeave=${up}></canvas>
+    <canvas ref=${ref} style=${ratio !== 0.75 ? `aspect-ratio:${1 / ratio}` : ''} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onPointerLeave=${up}></canvas>
     <div class="swatches">
       ${COLORS.map((c) => html`<button key=${c} class=${'sw ' + (c === color ? 'on' : '')} style=${`background:${c}`} aria-label=${c} onClick=${() => setColor(c)}></button>`)}
       <div class="seg" style="margin-left:6px">${[3, 6, 12, 22].map((s) => html`<button class=${s === size ? 'on' : ''} onClick=${() => setSize(s)}><span style=${`display:inline-block;width:${s / 1.6 + 4}px;height:${s / 1.6 + 4}px;border-radius:50%;background:currentColor`}></span></button>`)}</div>
@@ -258,7 +269,7 @@ export function DrawPad({ onSave, busy }) {
       <button class="icon-btn" title="되돌리기" onClick=${undo}><${Icon} name="undo-2" /></button>
       <button class="icon-btn" title="모두 지우기" onClick=${clear}><${Icon} name="eraser" /></button>
     </div>
-    <button class="btn primary lg block" disabled=${busy} onClick=${save}>${busy ? '저장 중…' : '작품 제출하기'}</button>
+    <button class="btn primary lg block" disabled=${busy} onClick=${save}>${busy ? '저장 중…' : submitLabel}</button>
   </div>`;
 }
 
