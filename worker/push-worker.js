@@ -360,6 +360,8 @@ const aiToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 
 const aiModels = (env) => [env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash'].filter((m, i, a) => m && a.indexOf(m) === i);
 // 무료 키: Flash(하루 한도 작음) → Flash-Lite(하루 한도 큼) 순서
 const aiFreeModels = (env) => [env.GEMINI_MODEL_FREE, env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].filter((m, i, a) => m && a.indexOf(m) === i);
+// 2단계 재검증(틀리게 읽힌 소수 문제만 정밀 확인): Pro 우선 → Flash 백업
+const aiVerifyModels = (env) => [env.GEMINI_MODEL_PRO, 'gemini-2.5-pro', 'gemini-pro-latest', env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash'].filter((m, i, a) => m && a.indexOf(m) === i);
 
 function aiPrompt(meta) {
   const lines = (meta.items || []).slice(0, 160).map((it) => {
@@ -374,12 +376,34 @@ function aiPrompt(meta) {
     '1. 문제를 풀거나 계산하지 마세요. 아이 답이 틀려 보여도 고치지 말고 쓴 그대로 옮기세요.',
     '2. 인쇄된 글자(문제, 보기, 예시, 빈칸 안의 인쇄된 수)는 답이 아닙니다. 손글씨만 읽으세요.',
     '3. 답 칸(네모, 빈칸, 밑줄, 괄호, "답:" 옆)에 쓴 최종 답만 옮기고, 풀이 과정의 중간 계산은 옮기지 마세요.',
-    '4. 답을 아예 안 쓴 문제는 cells를 빈 문자열로 두고 sure=false.',
-    '5. 썼지만 흐리거나 지워졌거나, 숫자·기호 하나라도 확실하지 않거나, 어느 문제의 답인지 확실하지 않으면 보이는 대로 적고 sure=false. 추측해서 sure=true로 하지 마세요.',
-    '6. 표기: 분수는 분자/분모 (3/4), 대분수는 "2 1/4", 거듭제곱은 x^2, 제곱근은 √3, π, 원문자는 ①②, 기호는 ㄱㄴ㉠, 부등호는 < > = ≤ ≥, 음수는 -, 단위(cm, 개 등)는 빼고 적으세요.',
-    '7. 각 문제의 cells는 목록에 적힌 칸 수와 같은 개수로, 칸 순서대로 채우세요.',
-    '8. 사진에 없는 쪽의 문제는 cells를 빈 문자열로, sure=false.',
+    '4. 중요 — 아이 글씨가 네모칸·밑줄·괄호 밖으로 삐져나오거나 칸 위·아래·옆 여백에 걸쳐 쓰여 있어도, 그 답의 일부인 숫자·부호(-, ±)·기호는 빠짐없이 끝까지 이어서 읽으세요.',
+    '5. 중요 — 수학 기호를 정확히 구분하세요: 오른쪽 위에 작게 쓴 지수(예: x^2, 3^2)를 일반 숫자(x2, 32)로 합쳐 읽지 마세요. 루트(√)는 √3 또는 √(x+1)처럼 근호 범위를 정확히 적고, 괄호 ( )가 쓰여 있으면 생략하지 마세요.',
+    '6. 답을 아예 안 쓴 문제는 cells를 빈 문자열로 두고 sure=false.',
+    '7. 썼지만 흐리거나 지워졌거나, 숫자·기호 하나라도 확실하지 않으면 보이는 대로 최선의 값을 cells에 적되 sure=false로 두세요. 추측해서 sure=true로 하지 마세요.',
+    '8. 표기: 분수는 분자/분모 (3/4), 대분수는 "2 1/4", 거듭제곱은 x^2·3^2, 제곱근은 √3·√(x+1), 괄호는 ( ), π, 원문자는 ①②, 기호는 ㄱㄴ㉠, 부등호는 < > = ≤ ≥, 음수는 -, 단위(cm, 개 등)는 빼고 적으세요.',
+    '9. 각 문제의 cells는 목록에 적힌 칸 수와 같은 개수로, 칸 순서대로 채우세요.',
+    '10. 사진에 없는 쪽의 문제는 cells를 빈 문자열로, sure=false.',
     '문제 목록:',
+    lines
+  ].join('\n');
+}
+
+function aiVerifyPrompt(meta) {
+  const lines = (meta.items || []).slice(0, 30).map((it) => {
+    const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}: ${AI_KINDS[c.k] || AI_KINDS.text}`).join(' / ');
+    return `- key=${it.key} | ${it.label} | 1차판독="${it.kidRead || ''}" | 정답="${it.expected || ''}" | ${cs}`;
+  }).join('\n');
+  return [
+    '이 사진은 한국 초등·중등 수학 문제집 쪽이며, 아이가 연필로 적은 답을 1차 OCR로 읽었을 때 오답으로 나온 문제들만 다시 정밀 확인합니다.',
+    `책: ${meta.book || ''} ${meta.pages ? '· 쪽: ' + meta.pages : ''}`,
+    '할 일: 아래 목록의 각 문제에 대해 사진 속 아이의 실제 손글씨를 아주 꼼꼼히 다시 보고, 1차 판독 오류로 억울하게 틀린 것인지(match=true) 실제로 아이가 틀리게 적은 것인지(match=false) 판정하세요.',
+    '엄격한 규칙:',
+    '1. 먼저 사진 속 해당 문제 답 칸과 그 주변(네모칸 밖으로 삐져나온 숫자·부호·기호 포함)에서 실제로 보이는 손글씨 획을 있는 그대로 seen에 적으세요.',
+    '2. 절대 정답에 맞춰 지어내지 마세요! 아이가 실제로 다른 숫자·부호·식을 썼거나 답이 비어 있으면 반드시 match=false로 판정하세요.',
+    '3. 아이의 실제 손글씨가 정답과 수학적으로 같고(예: 1차 판독이 지수 3^2를 32로, √3을 v3으로, 네모칸 밖 - 부호나 괄호 ( )를 놓쳤을 뿐 실제로 맞게 쓴 경우) 눈으로 확실할 때만 match=true, sure=true로 두고 cells에 정돈된 표기를 넣으세요.',
+    '4. 글씨가 너무 흐리거나 지워져 판단이 애매하면 match=false, sure=false로 두세요.',
+    '5. cells 표기: 분수는 a/b, 대분수는 "2 1/4", 거듭제곱은 x^2, 제곱근은 √3·√(x+1), 괄호는 ( ), 음수는 -, 단위는 빼고 칸 수와 같은 개수로 채우세요.',
+    '재확인 문제 목록:',
     lines
   ].join('\n');
 }
@@ -391,23 +415,22 @@ async function aiUse(fam, add) {
   return cur;
 }
 
-async function aiRead(meta, img, env) {
-  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'cells', 'sure'] } } }, required: ['items'] };
-  // 생각(thinking)을 짧게 해서 빨리 답하게 함 (안 받는 모델이면 그 모델만 설정 없이 다시)
+async function aiCall(prompt, schema, img, env, opt = {}) {
   const mk = (think) => {
     const gc = { temperature: 0, responseMimeType: 'application/json', responseSchema: schema };
     if (think) gc.thinkingConfig = { thinkingLevel: think };
-    const h = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: aiPrompt(meta) }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }] }], generationConfig: gc }).split('@@IMG@@');
+    const h = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }] }], generationConfig: gc }).split('@@IMG@@');
     return h[0] + img + h[1];
   };
-  const think = env.AI_THINK === 'off' ? '' : (env.AI_THINK || 'low');
+  const think = opt.think !== undefined ? opt.think : (env.AI_THINK === 'off' ? '' : (env.AI_THINK || 'low'));
   const bodyFast = mk(think), bodyPlain = think ? mk('') : bodyFast;
-  // 앱은 100초까지 기다림 → 워커는 80초 안에 끝냄. 한 번 부르기는 최대 45초, 넘으면 다음 모델
-  const t0 = Date.now(), BUDGET = 80000;
-  // 1순위: 구독(Pro 크레딧) 키 · 2순위: 무료 키 (구독 키가 한도·크레딧 소진·오류일 때)
-  const keys = [{ via: 'pro', key: env.GEMINI_KEY, models: aiModels(env) }, { via: 'free', key: env.GEMINI_KEY_FREE, models: aiFreeModels(env) }].filter((k) => k.key);
+  const t0 = Date.now(), BUDGET = opt.budget || 80000;
+  const keys = [
+    { via: 'pro', key: env.GEMINI_KEY, models: opt.proModels || aiModels(env) },
+    { via: 'free', key: env.GEMINI_KEY_FREE, models: opt.freeModels || aiFreeModels(env) }
+  ].filter((k) => k.key);
   let last = 'off';
-  const tried = []; // 어느 키·모델이 왜 안 됐는지 (키 값은 안 남김)
+  const tried = [];
   for (const k of keys) {
     for (const model of k.models) {
       let r, t = '', plain = false;
@@ -432,17 +455,15 @@ async function aiRead(meta, img, env) {
       if (plain) tried.push(k.via + ':' + model + ':nothink');
       if (r.status === 404) { last = 'model'; tried.push(k.via + ':' + model + ':404'); continue; }
       if (!r.ok) tried.push(k.via + ':' + model + ':' + r.status + ':' + ((/"status":\s*"([A-Z_]+)"/.exec(t) || [])[1] || '') + ':' + ((/"message":\s*"([^"]{0,120})/.exec(t) || [])[1] || ''));
-      if (r.status === 429) { last = 'busy'; continue; } // 이 모델 한도 → 다음 모델, 다 막히면 다음 키
-      if (r.status === 401 || r.status === 402 || r.status === 403 || (r.status === 400 && /API key|API_KEY|billing|credit|quota|FAILED_PRECONDITION/i.test(t))) { last = 'key'; break; } // 키·결제 문제 → 다음 키
+      if (r.status === 429) { last = 'busy'; continue; }
+      if (r.status === 401 || r.status === 402 || r.status === 403 || (r.status === 400 && /API key|API_KEY|billing|credit|quota|FAILED_PRECONDITION/i.test(t))) { last = 'key'; break; }
       if (!r.ok) { last = 'http' + r.status; continue; }
       try {
         const j = JSON.parse(t);
         const txt = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('') || '';
         const out = JSON.parse(txt);
-        const items = (out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
-        return { ok: true, model, via: k.via, items, tok: (j.usageMetadata || {}).totalTokenCount || 0, tried, sec: Math.round((Date.now() - t0) / 1000) };
+        return { ok: true, model, via: k.via, out, tok: (j.usageMetadata || {}).totalTokenCount || 0, tried, sec: Math.round((Date.now() - t0) / 1000) };
       } catch (_) {
-        // 응답은 왔는데 답 목록이 없음 (안전 차단·잘림 등) → 이유를 남김
         let why = '';
         try { const j = JSON.parse(t); why = ((j.promptFeedback || {}).blockReason || '') + '/' + ((((j.candidates || [])[0]) || {}).finishReason || ''); } catch (_) { why = 'nojson'; }
         last = 'parse'; tried.push(k.via + ':' + model + ':parse:' + why); continue;
@@ -450,6 +471,22 @@ async function aiRead(meta, img, env) {
     }
   }
   return { error: last, tried };
+}
+
+async function aiRead(meta, img, env) {
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'cells', 'sure'] } } }, required: ['items'] };
+  const r = await aiCall(aiPrompt(meta), schema, img, env);
+  if (!r.ok) return r;
+  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
+  return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
+}
+
+async function aiVerify(meta, img, env) {
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, seen: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, match: { type: 'BOOLEAN' }, sure: { type: 'BOOLEAN' } }, required: ['key', 'seen', 'cells', 'match', 'sure'] } } }, required: ['items'] };
+  const r = await aiCall(aiVerifyPrompt(meta), schema, img, env, { think: 'medium', budget: 60000, proModels: aiVerifyModels(env) });
+  if (!r.ok) return r;
+  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, seen: String(x.seen || '').slice(0, 60), cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), match: !!x.match, sure: !!x.sure }));
+  return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
 }
 
 async function aiRoute(req, env, path) {
@@ -465,13 +502,19 @@ async function aiRoute(req, env, path) {
     const u = await aiUse(fam);
     return json({ on: !!(env.GEMINI_KEY || env.GEMINI_KEY_FREE), pro: !!env.GEMINI_KEY, free: !!env.GEMINI_KEY_FREE, max, used: Number(u.n) || 0 });
   }
-  if (path !== '/ai/read') return json({ error: 'path' }, 404);
+  if (path !== '/ai/read' && path !== '/ai/verify') return json({ error: 'path' }, 404);
   if (!env.GEMINI_KEY && !env.GEMINI_KEY_FREE) return json({ error: 'off' });
   const img = nl < 0 ? '' : text.slice(nl + 1).replace(/^data:image\/\w+;base64,/, '').trim();
   if (img.length < 1000) return json({ error: 'noimg' }, 400);
   if (img.length > 6000000) return json({ error: 'big' }, 413);
   const u = await aiUse(fam);
   if ((Number(u.n) || 0) >= max) return json({ error: 'limit', max });
+  if (path === '/ai/verify') {
+    const r = await aiVerify(meta, img, env);
+    await aiUse(fam, r.ok ? { n: 1, verify: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/verify', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', n: (r.items || []).length, matched: (r.items || []).filter((x) => x.match && x.sure).length }); } catch (_) {}
+    return json(r);
+  }
   // 받았다는 표시 (요청이 워커까지 왔는지 확인용)
   try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/pending', { at: Date.now(), items: (meta.items || []).length, img: img.length }); } catch (_) {}
   const r = await aiRead(meta, img, env);
@@ -480,7 +523,6 @@ async function aiRoute(req, env, path) {
   // 마지막 사진 1장만 보관 (덮어씁니다) → 잘못 읽었을 때 아빠·Aside가 같은 사진으로 다시 확인
   try { await putJson('media/' + fam + '/ai_last', 'data:image/jpeg;base64,' + img); } catch (_) {}
   if (!r.ok) {
-    // 실패 원인 기록 (키 값 없음) → 아빠·Aside가 나중에 확인
     const info = { at: Date.now(), error: r.error, tried: (r.tried || []).slice(0, 12), items: (meta.items || []).length, img: img.length };
     console.log('ai-fail ' + JSON.stringify(info));
     try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/last', info); } catch (_) {}

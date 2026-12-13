@@ -1,6 +1,7 @@
-// 사진으로 답 읽기 (Gemini, Cloudflare 워커를 거쳐 호출 · 키는 워커에만 있음)
-// - 아이가 찍은 쪽 사진에서 '아이가 쓴 답'만 읽어서 빈 칸에 넣어 줌. 정답은 보내지 않음
-// - 채점은 지금처럼 앱 규칙(answer.js)이 함. 사진 읽기가 안 되면(인터넷·한도·키 없음) 직접 적어서 채점 (Plan B)
+// 사진으로 답 읽기 + 2단계 AI 재검증 (Gemini, Cloudflare 워커를 거쳐 호출 · 키는 워커에만 있음)
+// - 1단계(/ai/read): 아이가 찍은 쪽 사진에서 '아이가 쓴 답'만 읽어서 칸에 넣어 줌 (확실: 노란 칸, 애매: 후보값 표시)
+// - 2단계(/ai/verify): 채점 시 사진으로 읽은 문제 중 틀리게 나온 항목만 워커에서 상위 모델로 필기 재확인 (삐져나온 숫자·루트·제곱·괄호 보정)
+// - 사진 읽기가 안 되면 직접 적어서 채점 (Plan B)
 import { PUSH_URL } from './config.js';
 import * as db from './store.js';
 
@@ -20,12 +21,12 @@ function post(path, meta, img = '', ms = 15000) {
 export async function aiStatus(force = false) {
   if (!force && cache && Date.now() - cache.at < 600000) return cache;
   try { const r = await post('status', {}, '', 6000); cache = { at: Date.now(), on: !!r.on, max: r.max || 0, used: r.used || 0 }; }
-  catch (_) { cache = { at: Date.now() - 540000, on: false, max: 0, used: 0, net: true }; } // 인터넷 문제면 1분 뒤 다시 확인
+  catch (_) { cache = { at: Date.now() - 540000, on: false, max: 0, used: 0, net: true }; }
   return cache;
 }
 
-// 사진 줄이기: 긴 변 1600px JPEG → base64 (워커·모델로 보내기 좋게)
-export function shrink(file, max = 1600, q = 0.82) {
+// 사진 줄이기 + 연필 대비 보정: 긴 변 2200px JPEG → base64 (작은 지수·루트·괄호까지 선명하게)
+export function shrink(file, max = 2200, q = 0.86) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -33,13 +34,53 @@ export function shrink(file, max = 1600, q = 0.82) {
       const k = Math.min(1, max / Math.max(img.width, img.height));
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const ctx = c.getContext('2d');
+      try { ctx.filter = 'contrast(1.18) brightness(1.03)'; } catch (_) {}
+      ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', q).split(',')[1] || '');
     };
     img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
     img.src = url;
   });
+}
+
+// LaTeX·손글씨 수식 표기를 앱 채점 형식(answer.js)으로 정리
+export function normMath(v) {
+  let s = String(v ?? '').trim();
+  if (!s) return '';
+  s = s.replace(/^\$+|\$+$/g, '')
+    .replace(/\\(?:left|right)\b/g, '')
+    .replace(/\\text\s*\{([^{}]*)\}/g, '$1')
+    .replace(/\\[,;! ]/g, ' ')
+    .replace(/[−–—]/g, '-')
+    .replace(/（/g, '(').replace(/）/g, ')')
+    .replace(/，/g, ',');
+  // 제곱근 먼저 변환 (중첩 \frac{\sqrt{2}}{3} 처리): \sqrt{3} → √3, \sqrt{x+1} → √(x+1)
+  s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, (_, g) => (/^[0-9a-zA-Z]+$/.test(g.trim()) ? `√${g.trim()}` : `√(${g.trim()})`));
+  s = s.replace(/sqrt\s*\(([^()]+)\)/gi, (_, g) => (/^[0-9a-zA-Z]+$/.test(g.trim()) ? `√${g.trim()}` : `√(${g.trim()})`));
+  // 대분수: 2\frac{1}{4} → 2 1/4
+  s = s.replace(/(\d+)\s*\\d?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1 $2/$3');
+  // 분수: \frac{a}{b} → a/b (중첩 2단계까지)
+  for (let i = 0; i < 2; i++) s = s.replace(/\\d?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2');
+  // 기호 정리
+  s = s.replace(/\\pm\b/g, '±')
+    .replace(/\\leq?\b/g, '≤')
+    .replace(/\\geq?\b/g, '≥')
+    .replace(/\\neq?\b/g, '≠')
+    .replace(/\\(?:times|cdot)\b/g, '×')
+    .replace(/\\div\b/g, '÷')
+    .replace(/\\pi\b/g, 'π')
+    .replace(/\\angle\b/g, '∠')
+    .replace(/\^\s*\\circ\b/g, '°')
+    .replace(/\\circ\b/g, '°');
+  // 거듭제곱: ^{2}, ^2 → ², ^{3}, ^3 → ³, ^{n} → ^n
+  s = s.replace(/\^\s*\{\s*2\s*\}/g, '²')
+    .replace(/\^\s*\{\s*3\s*\}/g, '³')
+    .replace(/\^\s*\{\s*([^{}]+)\s*\}/g, '^$1')
+    .replace(/\^\s*2(?![0-9])/g, '²')
+    .replace(/\^\s*3(?![0-9])/g, '³');
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 const KD = { mixed: 'mixed', frac: 'frac', coord: 'coord', sign: 'sign', num: 'num' };
@@ -57,16 +98,28 @@ export function metaOf(items) {
 
 // 모델이 읽은 값을 칸 모양에 맞추기
 export function fitCell(kind, v) {
-  let s = String(v ?? '').trim().replace(/\s+/g, ' ');
+  let s = normMath(v);
   if (!s) return '';
-  if (kind === 'mixed') { const m = /^(\d+)\s*(?:와|과|\s)\s*(\d+)\s*\/\s*(\d+)$/.exec(s); return m ? `${m[1]} ${m[2]}/${m[3]}` : ''; }
-  if (kind === 'frac') { const m = /^(-?\d+)\s*\/\s*(\d+)$/.exec(s); return m ? `${m[1]}/${m[2]}` : ''; }
-  if (kind === 'coord') { const m = /^\(?\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)?$/.exec(s); return m ? `(${m[1]},${m[2]})` : ''; }
-  if (kind === 'sign') return /^[<>=]$/.test(s) ? s : '';
+  if (kind === 'mixed') { const m = /^(-?\d+)\s*(?:와|과|\s)\s*(\d+)\s*\/\s*(\d+)$/.exec(s); return m ? `${m[1]} ${m[2]}/${m[3]}` : ''; }
+  if (kind === 'frac') {
+    const m = /^\(?\s*([^/()]+?)\s*\)?\s*\/\s*\(?\s*([^/()]+?)\s*\)?$/.exec(s);
+    return m ? `${m[1].replace(/\s+/g, '')}/${m[2].replace(/\s+/g, '')}` : '';
+  }
+  if (kind === 'coord') { const m = /^\(?\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)?$/.exec(s); return m ? `(${m[1].trim()},${m[2].trim()})` : ''; }
+  if (kind === 'sign') return /^[<>=≤≥]$/.test(s) ? s : '';
+  if (kind === 'num') return s.replace(/^-\s+/, '-');
   return s;
 }
 
-// 사진 한 장 읽기 → { ok, read: {key: [[칸…]…]}, miss: [key…] } · 실패하면 { error }
+function packParts(map, vals) {
+  const parts = [];
+  map.forEach((cm, n) => { parts[cm.i] = parts[cm.i] || []; parts[cm.i][cm.c] = vals[n]; });
+  return parts;
+}
+
+// 1단계: 사진 한 장 읽기 → { ok, read, guess, miss, model, img } · 실패하면 { error }
+// - read: sure=true이고 모든 칸 형식이 맞음
+// - guess: sure=false이지만 읽힌 후보값이 있음 (버리지 않고 주황 칸에 미리 채워 아이가 1초 수정 가능)
 export async function readPhoto(file, items, info = {}) {
   const meta = metaOf(items);
   if (!meta.length) return { error: 'none' };
@@ -78,18 +131,54 @@ export async function readPhoto(file, items, info = {}) {
   if (cache) cache.used = (cache.used || 0) + 1;
   if (!r || !r.ok) return { error: (r && r.error) || 'fail' };
   const byKey = Object.fromEntries((r.items || []).map((x) => [x.key, x]));
-  const read = {}, miss = [];
+  const read = {}, guess = {}, miss = [];
   for (const m of meta) {
     const x = byKey[m.key];
-    const vals = m.map.map((cm, n) => fitCell(cm.k, x && x.cells ? x.cells[n] : ''));
-    // 확실하다고 한 것 중 모든 칸이 칸 모양에 맞을 때만 넣음. 아니면 직접 적기
-    // 뭔가 썼는데 확실하지 않으면 '못 읽음' (아예 안 쓴 문제는 표시 안 함)
-    if (!x || !x.sure || vals.some((v) => !v)) { if (x && (x.cells || []).some((v) => String(v || '').trim())) miss.push(m.key); continue; }
-    const parts = [];
-    m.map.forEach((cm, n) => { parts[cm.i] = parts[cm.i] || []; parts[cm.i][cm.c] = vals[n]; });
-    read[m.key] = parts;
+    const rawCells = (x && x.cells) || [];
+    const vals = m.map.map((cm, n) => fitCell(cm.k, rawCells[n] || ''));
+    const hasRaw = rawCells.some((v) => String(v || '').trim());
+    const hasAny = vals.some(Boolean);
+    if (x && x.sure && vals.every(Boolean)) {
+      read[m.key] = packParts(m.map, vals);
+    } else if (hasAny) {
+      // 확실하지 않아도 후보값을 버리지 않고 유지 (삐져나온 숫자·루트·제곱 등)
+      guess[m.key] = packParts(m.map, vals);
+    } else if (hasRaw) {
+      miss.push(m.key);
+    }
   }
-  return { ok: true, read, miss, model: r.model };
+  return { ok: true, read, guess, miss, model: r.model, img };
+}
+
+// 2단계: 1차 채점에서 틀리게 나온 사진 판독 문제만 워커에서 상위 모델로 필기 재확인
+// - 정답은 아이 화면에 절대 노출하지 않고, 워커 서버에서 손글씨와 정답 동치 여부만 판정
+export async function verifyPhoto(img, items, info = {}) {
+  if (!img || !items || !items.length) return { ok: false };
+  const meta = metaOf(items);
+  if (!meta.length) return { ok: false };
+  const payload = meta.map((m) => {
+    const it = items.find((x) => x.key === m.key);
+    return {
+      key: m.key,
+      label: m.label,
+      kidRead: it.kidRead || '',
+      expected: it.ans || '',
+      cells: m.cells.map(({ d, k }) => ({ d, k }))
+    };
+  });
+  let r;
+  try { r = await post('verify', { book: info.book || '', pages: info.pages || '', items: payload }, img, 65000); }
+  catch (_) { return { ok: false }; }
+  if (!r || !r.ok) return { ok: false };
+  const fixed = {};
+  const byKey = Object.fromEntries((r.items || []).map((x) => [x.key, x]));
+  for (const m of meta) {
+    const x = byKey[m.key];
+    if (!x || !x.match || !x.sure) continue;
+    const vals = m.map.map((cm, n) => fitCell(cm.k, (x.cells || [])[n] || ''));
+    if (vals.every(Boolean)) fixed[m.key] = packParts(m.map, vals);
+  }
+  return { ok: true, fixed, model: r.model };
 }
 
 export const AI_ERR = {
