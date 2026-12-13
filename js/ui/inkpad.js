@@ -107,7 +107,7 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, k = '' }) 
     </div>
     ${alts.length ? html`<div class="row wrap" style="gap:4px;align-items:center"><span class="tiny muted">이 글자였나요?</span>${alts.map((a) => html`<button key=${a} class="btn sm" style="height:30px;padding:0 10px" onPointerDown=${(e) => e.preventDefault()} onClick=${() => pickAlt(a)}>${a}</button>`)}</div>` : ''}
     <div class="row wrap" style="gap:4px">
-      ${kb('back', '', 'undo-2')}
+      ${kb('back', '⌫ 한 글자 지우기', '', 'font-weight:700')}
       ${kb('space', '띄어쓰기')}
       ${kb('comma', ',', '', 'min-width:40px;font-weight:700')}
       ${kb('clear', '칸 지우기', 'eraser')}
