@@ -132,7 +132,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       if (err === 'off' || err === 'key') setAi((a) => ({ ...(a || {}), on: false }));
       return;
     }
-    if (nRead) { sfx('good'); toast(`사진에서 답 ${nRead}개를 읽었어요. 노란 칸이 책에 쓴 답과 같은지 보고 채점해요${miss.size ? ` · 잘 안 보인 ${miss.size}개는 직접 적어요` : ''}`, 'Memo', 5000); }
+    if (nRead) { sfx('good'); toast(`사진에서 답 ${nRead}개를 읽었어요. 노란 칸이 책에 쓴 답과 같은지 보고 채점해요${miss.size ? ` · 잘 안 보인 ${miss.size}개는 직접 적어요` : ''} · 다음 쪽이 있으면 "다음 쪽 찍기"를 눌러요`, 'Memo', 5500); }
     else toast(miss.size ? `답이 잘 안 보였어요 (${miss.size}개). 직접 적어서 채점해요` : '사진에서 읽은 답이 없어요. 쪽 전체가 밝고 크게 보이게 다시 찍거나 직접 적어요', 'Thinking face', 4500);
   }
   function grade() {
@@ -244,9 +244,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
         <div class="tiny muted" style="margin-top:4px">칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
       ${ai && ai.on && html`<div class="row wrap" style="gap:8px;align-items:center;padding:8px 10px;border:1.5px dashed #F59E0B;border-radius:12px;background:#FFFBEB">
-        <button class="btn primary" disabled=${!!aiBusy} onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${18} />${aiBusy || '사진 찍어서 답 읽기'}</button>
-        <span class="tiny muted grow" style="min-width:200px">책 한 쪽씩 밝고 크게 찍어요 (여러 장 가능). 읽은 답은 노란 칸에 들어가요. <b>책에 쓴 답과 같은지 보고</b> 채점을 눌러요. 잘 안 보인 문제는 직접 적어요.</span>
-        <input ref=${fileRef} type="file" accept="image/*" multiple style="display:none" onChange=${(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; readPhotos(f); }} />
+        <button class="btn primary" disabled=${!!aiBusy} onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${18} />${aiBusy || (Object.values(aiK || {}).includes('read') ? '다음 쪽 찍기' : '사진 찍어서 답 읽기')}</button>
+        <span class="tiny muted grow" style="min-width:200px">책 한 쪽을 밝고 크게 찍어요. 숙제가 여러 쪽이면 <b>한 쪽 읽고 나서 다시 눌러</b> 다음 쪽을 찍어요. 읽은 답은 노란 칸에 들어가요. <b>책에 쓴 답과 같은지 보고</b> 채점을 눌러요. 잘 안 보인 문제는 직접 적어요.</span>
+        <input ref=${fileRef} type="file" accept="image/*" capture="environment" style="display:none" onChange=${(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; readPhotos(f); }} />
       </div>`}
       <div class="row wrap" style="gap:4px;align-items:center;position:sticky;top:-24px;z-index:3;background:#fff;padding:6px 0;border-bottom:1px solid var(--line)">
         <span class="tiny muted">오늘 문제 ${sheet.blocks.reduce((n, b) => n + shown(b).length, 0)}칸 · 눌러서 이동</span>
