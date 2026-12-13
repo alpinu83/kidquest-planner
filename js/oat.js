@@ -9,7 +9,7 @@
 //   kids/{아이}/oat/items/{오답ID}   = { at, date, book, part, page, no, media, from, due, status, parent, sub, rounds, log }
 //   kids/{아이}/oat/skips/{날짜}/{할일ID} = 사진 없이 시작한 시각
 //   media/{가족}/{ID} = 사진 (가족 동기화 스트림에 섞이지 않게 따로 저장)
-//   media/{가족}/oatAns/{책키}/p{쪽}/{번호} = 정답 (Aside가 답지 사진에서 옮겨 적음)
+//   media/{가족}/oatAns_{책키} = 정답표 JSON 문자열 {p{쪽}: {번호: 정답}} (Aside가 답지 사진에서 옮겨 적음)
 // 쪽 사진은 2주 뒤 자동 삭제, 오답 문제·풀이는 3개월마다 드라이브로 백업 후 정리 (Aside 루틴)
 import * as db from './store.js';
 import { todayKey, addDays, dowOf, uid, vals } from './util.js';
@@ -145,7 +145,10 @@ const ansCache = new Map();
 export function answersFor(book) {
   const k = bookKey(book);
   if (!k) return Promise.resolve(null);
-  if (!ansCache.has(k)) ansCache.set(k, db.getMedia(`oatAns/${k}`).then((v) => (v && typeof v === 'object' ? v : null)));
+  if (!ansCache.has(k)) ansCache.set(k, db.getMedia(`oatAns_${k}`).then((v) => {
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { v = null; } }
+    return v && typeof v === 'object' ? v : null;
+  }));
   return ansCache.get(k);
 }
 export async function answerOf(it) {
