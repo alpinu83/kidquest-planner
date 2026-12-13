@@ -10,7 +10,7 @@
 //   q/{문제키} = { i: [칸별 입력], n: 채점 횟수, st: ok|bad|chk|lock, w: 처음에 틀렸는지 }
 import * as db from './store.js';
 import * as O from './oat.js';
-import { partsOf, judge, cellsOf, shapeHint, cellKind, koCell, cellFill } from './answer.js';
+import { partsOf, judge, cellsOf, shapeHint, cellKind, koCell, alCell, cellFill } from './answer.js';
 import { uid } from './util.js';
 
 export const MAX_TRIES = 5;
@@ -54,7 +54,7 @@ export async function sheetFor(t) {
       .map((no) => ({ key: `${f}_${String(no).replace(/[.#$\[\]\/\s]/g, '')}`, no, ans: String(b.tbl[no]), parts: partsOf(b.tbl[no]) }));
     // ①②③ · (1)(2)처럼 나뉜 문제는 칸마다 따로 채점 (안 적은 칸은 틀림이 아니라 안 푼 문제)
     b.qs = b.qs.flatMap((q) => (q.parts.length >= 2 && q.parts.every((p) => p.lab)
-      ? q.parts.map((p, i) => ({ key: `${q.key}_${i + 1}`, no: q.no, sub: p.lab, ans: p.v, parts: [{ lab: '', v: p.v, hold: p.hold }] }))
+      ? q.parts.map((p, i) => ({ key: `${q.key}_${i + 1}`, no: q.no, sub: p.lab, ans: p.v, parts: partsOf(p.v) })) // (1) 안에 ①②가 또 있으면 그것도 칸 나눔 (채점과 같은 모양)
       : [q]));
     b.qs.forEach((q) => {
       q.hold = q.parts.every((p) => p.hold); q.why = q.hold ? q.parts[0].hold : '';
@@ -63,7 +63,7 @@ export async function sheetFor(t) {
         if (p.hold) return;
         const c = cellsOf(p.v) || { head: '', cells: [{ lab: '', sep: '', v: p.v }] };
         p.head = c.head;
-        p.cells = c.cells.map((x) => ({ lab: x.lab, sep: x.sep, kind: cellKind(x.v), hint: shapeHint(x.v), ko: koCell(x.v) }));
+        p.cells = c.cells.map((x) => ({ lab: x.lab, sep: x.sep, kind: cellKind(x.v), hint: shapeHint(x.v), ko: koCell(x.v), al: alCell(x.v) }));
       });
     });
     delete b.tbl;

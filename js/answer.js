@@ -84,7 +84,12 @@ export function cellsOf(v) {
   const head = hm ? hm[1] : '';
   const s = hm ? s0.slice(hm[0].length) : s0;
   const raw = splitTop(s);
-  if (raw.length < 2) return null;
+  if (raw.length < 2) {
+    // 한 칸 답도 'x=2'처럼 문자 이름표가 있으면 이름표를 칸 앞에 (아이는 값만 적음)
+    const m1 = /^(∠?[a-zA-Z]{1,2})\s*=\s*([^=<>≤≥≠]+)$/.exec(s);
+    if (m1 && !/[a-zA-Z]/.test(m1[2].replace(/π|cm|mm|km|kg|mL|m|g|L/g, ''))) return { head, cells: [{ lab: m1[1], sep: '=', v: m1[2].trim() }] };
+    return null;
+  }
   if (raw.every((x) => /^([①-⑩]|[㉠-㉩]|[ㄱ-ㅎ]|[가-하])$/.test(x))) return null;
   const cells = raw.map((x) => {
     let m = /^(∠?[a-zA-Z]{1,4}|호\s?[A-Z]{2}|[㉠-㉩])\s*=\s*([^=]+)$/.exec(x);
@@ -100,7 +105,7 @@ export function cellsOf(v) {
 // 작은 칸 입력을 정답과 같은 모양으로 이어 붙이기 (이름표 포함)
 export function joinCells(v, arr) {
   const c = cellsOf(v);
-  return (arr || []).map((y, i) => { const t = String(y || '').trim(); if (!t) return ''; const cl = c && c.cells[i]; return cl && cl.lab ? cl.lab + cl.sep + t : t; }).filter(Boolean).join(', ');
+  return (arr || []).map((y, i) => { const t = String(y || '').trim(); if (!t) return ''; const cl = c && c.cells[i]; if (!cl || !cl.lab) return t; const pre = (cl.lab + cl.sep).replace(/\s/g, ''); return t.replace(/\s/g, '').toLowerCase().startsWith(pre.toLowerCase()) ? t : cl.lab + cl.sep + t; }).filter(Boolean).join(', ');
 }
 // 칸 모양: 대분수(□ □/□) · 분수(□/□) · 부등호 버튼 · 좌표 ( □ , □ ) · 글자칸
 // 값은 안 보여주고 모양만 책처럼 보여 줘서 띄어쓰기·빗금 실수를 막음
@@ -124,6 +129,8 @@ export function shapeHint(v) {
   if (/[a-zA-Zπ√^²³]/.test(s)) return '식 (기호 버튼)';
   return '';
 }
+// 영어 문자(x, y, a, ∠A…)가 든 답이면 손글씨판이 문자도 받음
+export const alCell = (v) => /[a-zA-Z]/.test(bare(v).replace(new RegExp('(\\d|π|\\))\\s*(?:' + UNITS + ')(?![a-zA-Z])', 'g'), '$1'));
 // 한글 답이면 손글씨판을 한글로
 export const koCell = (v) => /[가-힣]/.test(bare(v)) && !/^[\d\s.,/와과]+$/.test(bare(v));
 // 칸 입력을 정답 비교용 글자로: 대분수 "w n/d", 분수 "n/d", 좌표 "(x,y)" (입력칸은 숫자만)
@@ -154,7 +161,9 @@ export function canon(x, spaceMixed = true) {
   s = s.replace(/에\s*○\s*표/g, '');
   s = s.replace(/[①-⑩]/g, (c) => String(CIRC.indexOf(c) + 1));
   s = s.replace(/[㉠-㉩]/g, (c) => JAMO[KCIRC.indexOf(c)]);
-  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => '^' + [...m].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join('')).replace(/\^\s*\(?(\d+)\)?/g, '^$1');
+  const SUPS = '⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻', PLAIN = '0123456789n+-';
+  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻]+/g, (m) => { const t = [...m].map((c) => PLAIN[SUPS.indexOf(c)]).join(''); return '^' + (/^(\d+|[a-z])$/.test(t) ? t : `(${t})`); }).replace(/\^\s*\(?(\d+)\)?/g, '^$1');
+  s = s.replace(/!=|=\/=/g, '≠').replace(/\.{3}|⋯/g, '…').replace(/[｜∣]/g, '|');
   s = s.replace(/<=|=</g, '≤').replace(/>=|=>/g, '≥').replace(/[−–—]/g, '-').replace(/루트\s*/g, '√').replace(/\bpi\b|파이/gi, 'π').replace(/[*·](?=[a-zA-Z(])/g, '');
   s = s.replace(/[（]/g, '(').replace(/[）]/g, ')').replace(/[，、]/g, ',').replace(/[＜]/g, '<').replace(/[＞]/g, '>').replace(/[＝]/g, '=');
   s = s.replace(/(\d)\s*(?:와|과)\s*(\d+)\s*\/\s*(\d+)/g, '$1+$2/$3'); // 대분수 2와 1/4
@@ -172,6 +181,8 @@ function numVal(t) {
   t = t.replace(/^-/, '');
   const m = /^(\d+(?:\.\d+)?)(?:\+(\d+)\/(\d+))?$/.exec(t);
   if (m) return neg * (m[2] ? Number(m[1]) + Number(m[2]) / Number(m[3]) : Number(m[1]));
+  const pw = /^(\d+)\^(\d+)$/.exec(t);
+  if (pw && Number(pw[2]) <= 12) return neg * Math.pow(Number(pw[1]), Number(pw[2]));
   const f = /^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(t);
   if (f && Number(f[2])) return neg * (Number(f[1]) / Number(f[2]));
   return null;
@@ -180,16 +191,42 @@ const sameNums = (a, b) => a.length === b.length && a.every((v, i) => v !== null
 
 // 한 칸 비교: 'ok' | 'chk'(값은 같고 모양이 다름 → 부모 확인) | 'bad' | ''(빈칸)
 // 문자식 항 순서만 다르면 맞음 (3x²-13x+8 ↔ 8-13x+3x²)
-function terms(s) {
-  if (!/[a-z]/.test(s) || /[,=<>≤≥]/.test(s)) return null;
+// 한 항 안 문자 순서도 상관없음 (-9x^6y^7 ↔ -9y^7x^6)
+function normTerm(t) {
+  const m = /^([+-])(\d*(?:\.\d+)?(?:\/\d+)?)((?:[a-zπ](?:\^\d+)?)+)$/.exec(t);
+  if (!m) return t;
+  return m[1] + m[2] + m[3].match(/[a-zπ](?:\^\d+)?/g).sort().join('');
+}
+// 식 · 등식 · 부등식: 변마다 항 순서 무관하게 맞춤 (3x+6≤11 ↔ 6+3x≤11)
+function exprKey(s) {
+  if (!/[a-zπ]/.test(s) || /,/.test(s)) return null;
+  const sides = s.split(/(≤|≥|<|>|=|≠)/);
+  return sides.map((x, i) => (i % 2 ? x : (terms1(x) || x))).join('');
+}
+// 좌우를 바꿔 쓴 등식·부등식 (x≥-2 ↔ -2≤x): 아빠 확인
+const FLIP = { '≤': '≥', '≥': '≤', '<': '>', '>': '<', '=': '=', '≠': '≠' };
+function flipKey(s) {
+  const k = exprKey(s); if (!k) return null;
+  const sides = k.split(/(≤|≥|<|>|=|≠)/);
+  if (sides.length < 3) return null;
+  return sides.reverse().map((x, i) => (i % 2 ? FLIP[x] : x)).join('');
+}
+function terms(s) { return /[,=<>≤≥≠]/.test(s) ? null : terms1(s); }
+function terms1(s) {
+  if (!/[a-zπ]/.test(s) || /[,=<>≤≥≠]/.test(s)) return null;
   let d = 0, cur = '', out = [];
   for (const ch of s) { if (ch === '(') d++; if (ch === ')') d--; if (d === 0 && (ch === '+' || ch === '-') && cur) { out.push(cur); cur = ''; } cur += ch; }
   out.push(cur);
-  return out.map((t) => (/^[+-]/.test(t) ? t : '+' + t)).sort().join('');
+  return out.map((t) => normTerm(/^[+-]/.test(t) ? t : '+' + t)).sort().join('');
 }
 function judgeCanon(a, b) {
   if (a === b) return 'ok';
   { const ta = terms(a), tb = terms(b); if (ta && tb && ta === tb) return 'ok'; }
+  { const ea = exprKey(a), eb = exprKey(b); if (ea && eb && ea === eb) return 'ok'; if (ea && eb && flipKey(b) === ea) return 'chk'; }
+  // 점 이름이나 괄호를 빼고 적은 좌표 (P(16/9) ↔ 16/9, (3,2) ↔ 3,2): 아빠 확인
+  { const core = a.replace(/^[a-z]?\((.*)\)$/, '$1'); if (core !== a && (b === core || b.replace(/^[a-z]?\((.*)\)$/, '$1') === core)) return a.replace(/\(.*\)$/, '') === b.replace(/\(.*\)$/, '') ? 'ok' : 'chk'; }
+  // ±3 ↔ 3, -3
+  if (/^±/.test(a)) { const v = a.slice(1); const tb2 = b.split(',').map((x) => x.replace(/^\+/, '')).sort().join(','); if (tb2 === ['-' + v, v].sort().join(',')) return 'chk'; }
   const ta = a.split(','), tb = b.split(',');
   if (ta.length === tb.length && [...ta].sort().join(',') === [...tb].sort().join(',')) return 'ok';
   if (a.replace(/,/g, '') === b.replace(/,/g, '')) return 'ok';
@@ -200,6 +237,11 @@ function judgeCanon(a, b) {
   // '넓이 18π, 둘레 …'처럼 이름표만 빼고 값이 같으면 부모 확인
   const strip = (t) => t.filter((x) => !/^[가-힣:]+$/.test(x)).join(',');
   if (strip(ta) && strip(ta) === strip(tb) && ta.length !== tb.length) return 'chk';
+  // 같은 글자를 순서만 바꿔 쓴 기호 답 (∠BOP ↔ ∠POB, 변 ㄴㄷ ↔ ㄷㄴ, l∥n ↔ n∥l): 맞을 수도 있어서 아빠 확인
+  const letters = (t) => [...t.replace(/^(변|면|선분|직선|반직선|각|꼭짓점|점)/, '').replace(/[,\s]/g, '')].sort().join('');
+  if (/[a-zㄱ-ㅎ∠∥⊥]/.test(a) && !/\d/.test(a) && letters(a) === letters(b)) return 'chk';
+  // 한글이 섞인 긴 답에서 숫자가 모두 같으면 아빠 확인 (6 %의 소금물 50 g ↔ 6%, 50g)
+  if (/[가-힣]/.test(a)) { const na2 = a.match(/\d+(?:\.\d+)?/g), nb2 = b.match(/\d+(?:\.\d+)?/g); if (na2 && nb2 && na2.join(',') === nb2.join(',')) return 'chk'; }
   return 'bad';
 }
 // 한 칸 비교: 'ok' | 'chk'(값은 같고 모양이 다름 → 부모 확인) | 'bad' | ''(빈칸)
@@ -209,6 +251,7 @@ export function judgeOne(ans, input) {
   if (!canon(raw)) return '';
   const a = canon(ans);
   const tries = [canon(raw), canon(raw, false), canon(raw.replace(/(\d)\s*\/\s*(\d)/g, '$1/$2'))];
+  if (/\^/.test(a) && /[a-zA-Zπ)]\d/.test(raw)) tries.push(canon(raw.replace(/([a-zA-Zπ)])(\d+)/g, '$1^$2'))); // 손글씨 x2 → x²
   const rs = tries.map((b) => judgeCanon(a, b));
   if (rs.includes('ok')) return 'ok';
   if (rs.includes('chk')) return 'chk';
