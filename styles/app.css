@@ -794,3 +794,7 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .bv-modal .bv-text { font-size: 18px; padding: 12px 14px; }
 .bv-modal .bv-text.en { font-size: 15px; }
 .bv-copy { font-size: 10.5px; color: var(--muted); text-align: center; margin-top: -4px; }
+
+/* 오답노트 띠 (홈 히어로 아래) */
+@media (min-width: 701px) { .home:has(> .oat-strip) { grid-template-rows: auto auto minmax(0, 1fr); } }
+.oat-strip { padding: 10px 14px; }
