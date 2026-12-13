@@ -98,7 +98,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const use = {};
     // 틀려서 잠긴 문제는 ✗를 눌러 다시 적은 것만 채점
     for (const b of sheet.blocks) for (const it of shown(b)) { if ((q[it.key] || {}).st === 'bad' && !reopen[it.key]) continue; use[it.key] = inp[it.key] || []; }
-    if (!Object.keys(use).length && sheet.blocks.some((b) => shown(b).some((it) => (q[it.key] || {}).st === 'bad'))) return toast('틀린 문제는 ✗를 눌러 지우고 다시 적어요', 'Thinking face', 3000);
+    // 새로 채점할 답(맞음·아빠 확인이 아닌 문제에 적은 답)이 없으면 안내만
+    const fresh = Object.keys(use).filter((k) => !['ok', 'lock', 'chk'].includes((q[k] || {}).st) && (use[k] || []).some(filled));
+    if (!fresh.length && graded) return toast(sheet.blocks.some((b) => shown(b).some((it) => (q[it.key] || {}).st === 'bad')) ? '새로 적은 답이 없어요. 틀린 문제는 ✗를 눌러 지우고 다시 적어요' : '새로 적은 답이 없어요', 'Thinking face', 3000);
     if (!Object.values(use).some((a) => a.some(filled))) return toast('푼 문제의 답을 먼저 적어 주세요', 'Thinking face');
     // 실수 걸러내기: 작은 칸을 덜 채움 · 대분수를 붙여 씀 → 이번 채점에서 빼고 안내 (기회 안 줄어요)
     const pc = OC.precheck(sheet, q, use, rng);
@@ -217,7 +219,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
         ${graded && html`<div class="small">맞음 <b>${s.ok}</b> · 다시 풀기 <b style="color:#BE123C">${s.bad}</b>${s.lock + s.chk ? html` · 아빠 확인 <b>${s.lock + s.chk}</b>` : ''}${s.hold ? html` · 아빠가 채점 ${s.hold}` : ''}${s.todo ? html` · 안 푼 문제 ${s.todo}` : ''}</div>`}
         <div class="row wrap" style="gap:8px;justify-content:flex-end">
           ${!graded && html`<button class="btn sm" style="margin-right:auto;opacity:.8" onClick=${() => { if (confirm('답을 입력하지 않고 완료할까요? 아빠가 채점해요.')) onSkip(); }}>답 입력 안 하고 완료 (아빠가 채점)</button>`}
+          ${/* 한 번 채점한 뒤에는 늘 '부분 채점': 새로 적은 답과 ✗로 다시 연 답만 채점 (잠긴 틀린 문제는 빼고) */ ''}
           ${s.pass && !s.bad ? html`<button class="btn" disabled=${busy} onClick=${grade}>부분 채점</button><button class="btn primary lg" onClick=${finish}><${Icon} name="check" size=${20} />숙제 완료!</button>`
+            : graded ? html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />부분 채점</button>`
             : html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />채점</button>`}
         </div>
       </div>
