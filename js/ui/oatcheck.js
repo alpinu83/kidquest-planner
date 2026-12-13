@@ -4,6 +4,8 @@ import * as OC from '../oatcheck.js';
 import * as O from '../oat.js';
 import { sfx, vibrate } from '../util.js';
 import { OatPicker } from './oat.js';
+import { InkPad } from './inkpad.js';
+import { composeCell, splitCell } from '../answer.js';
 
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
 const SYMS = ['/', '와', '<', '>', '=', '≤', '≥', '²', '³', 'π', '√', '∠', '°', '±'];
@@ -22,70 +24,162 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const [rng, setRng] = useState(() => saved.rng || Object.fromEntries(sheet.blocks.map((b) => [b.from, [0, b.qs.length - 1]])));
   const [busy, setBusy] = useState(false);
   const focus = useRef(null); // { key, i, el }
+  const box = useRef(null);
+  const [fk, setFk] = useState('');
+  const [pen, setPen] = useState(() => { try { return localStorage.getItem('kq2_pen') !== '0'; } catch (_) { return true; } });
+  function togglePen() { const v = !pen; setPen(v); try { localStorage.setItem('kq2_pen', v ? '1' : '0'); } catch (_) {} if (focus.current && focus.current.el) { try { focus.current.el.blur(); } catch (_) {} } }
   const s = OC.summary(sheet, q, rng);
   const graded = Object.values(q).some((v) => v && v.n);
   const shown = (b) => b.qs.filter((_, i) => i >= rng[b.from][0] && i <= rng[b.from][1]);
 
-  function setVal(key, i, v) { setInp((o) => { const a = [...(o[key] || [])]; a[i] = v; return { ...o, [key]: a }; }); }
+  // 입력 저장: inp[문제키][칸 묶음 i] = [작은 칸 값…]. 대분수·분수·좌표 칸은 숫자 칸 여러 개(s)를 이어 붙여 저장
+  const cellsVal = (key, i) => { const v = (inp[key] || [])[i]; return Array.isArray(v) ? v : v ? [v] : []; };
+  const subVal = (key, i, c, kind, s) => (kind === 'text' ? cellsVal(key, i)[c] || '' : splitCell(kind, cellsVal(key, i)[c])[s] || '');
+  function setSub(key, i, c, kind, s, v) {
+    setInp((o) => {
+      const a = [...(o[key] || [])];
+      const cell = Array.isArray(a[i]) ? [...a[i]] : a[i] ? [a[i]] : [];
+      if (kind === 'text' || kind === 'sign') cell[c] = v;
+      else { const subs = splitCell(kind, cell[c]); subs[s] = String(v).replace(/[\s/,()]/g, ''); cell[c] = composeCell(kind, subs); }
+      a[i] = cell;
+      return { ...o, [key]: a };
+    });
+  }
+  const addr = (el) => { const [key, i, c, s] = el.dataset.k.split('|'); return { key, i: Number(i), c: Number(c), s: Number(s), kind: el.dataset.kind || 'text', ko: el.dataset.ko === '1', el }; };
   function addSym(ch) {
-    const f = focus.current;
+    const f = pen ? target() : focus.current;
     if (!f || !f.el) return toast('먼저 답 칸을 눌러 주세요', 'Thinking face');
     const el = f.el; const v = el.value || '';
     const a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;
     const ins = ch === '와' ? '와 ' : ch;
     const nv = v.slice(0, a) + ins + v.slice(b);
-    setVal(f.key, f.i, nv);
+    setSub(f.key, f.i, f.c, f.kind, f.s, nv);
     requestAnimationFrame(() => { try { el.focus(); el.setSelectionRange(a + ins.length, a + ins.length); } catch (_) {} });
   }
+  // 손글씨 입력판 → 지금 고른 칸에 넣기
+  const fields = () => (box.current ? [...box.current.querySelectorAll('input[data-k]:not(:disabled)')] : []);
+  function pickField(el) {
+    if (!el) return null;
+    focus.current = addr(el); setFk(el.dataset.k);
+    try { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+    return focus.current;
+  }
+  function target() {
+    const f = focus.current;
+    if (f && f.el && f.el.isConnected && !f.el.disabled) return f;
+    const all = fields();
+    return pickField(all.find((x) => !x.value.trim()) || all[0]);
+  }
+  function put(fn) {
+    const f = target(); if (!f) return;
+    setSub(f.key, f.i, f.c, f.kind, f.s, fn(f.el.value || ''));
+  }
+  function nextField() { const all = fields(); const f = target(); const i = f ? all.indexOf(f.el) : -1; const nx = all.slice(i + 1).find((x) => !x.value.trim()) || all[i + 1]; if (nx) pickField(nx); else toast('마지막 칸이에요. 채점을 눌러요', 'Memo'); }
+  function penText(t, rep) { put((v) => (rep ? v.slice(0, Math.max(0, v.length - rep)) : v) + t); }
+  function penKey(k) {
+    if (k === 'back') put((v) => v.replace(/,\s$/, ',').slice(0, -1));
+    else if (k === 'space') put((v) => (v && !/\s$/.test(v) ? v + ' ' : v));
+    else if (k === 'comma') nextField();
+    else if (k === 'clear') put(() => '');
+    else if (k === 'next') nextField();
+    else if (k === 'miss') toast('잘 못 알아봤어요. 조금 크게 다시 써 주세요', 'Thinking face');
+    else if (k === 'fail') toast('손글씨를 알아보지 못했어요. 인터넷을 확인하거나 키보드로 적어 주세요', 'Thinking face', 3200);
+  }
+  useEffect(() => { if (pen && !focus.current) setTimeout(() => { if (!focus.current) { const el = fields().find((x) => !x.value.trim()); if (el) { focus.current = addr(el); setFk(el.dataset.k); } } }, 50); }, [pen]);
+  const filled = (v) => (Array.isArray(v) ? v.some((x) => String(x || '').trim()) : !!String(v || '').trim());
   function grade() {
     // 범위 밖 문제는 비워서 채점 (안 푼 문제)
     const use = {};
     for (const b of sheet.blocks) for (const it of shown(b)) use[it.key] = inp[it.key] || [];
-    if (!Object.values(use).some((a) => a.some((v) => String(v || '').trim()))) return toast('푼 문제의 답을 먼저 적어 주세요', 'Thinking face');
+    if (!Object.values(use).some((a) => a.some(filled))) return toast('푼 문제의 답을 먼저 적어 주세요', 'Thinking face');
+    // 실수 걸러내기: 작은 칸을 덜 채움 · 대분수를 붙여 씀 → 이번 채점에서 빼고 안내 (기회 안 줄어요)
+    const pc = OC.precheck(sheet, q, use, rng);
+    for (const it of [...pc.part, ...pc.fmt]) delete use[it.key];
     setBusy(true);
     const nq = OC.gradeRound(sheet, q, use, rng);
     setQ(nq);
     OC.saveRound(kid.id, date, task, sheet, nq, rng);
     const ns = OC.summary(sheet, nq, rng);
-    if (ns.bad) { sfx('bad'); vibrate(30); toast(`다시 풀어 볼 문제 ${ns.bad}개! 고쳐 적고 다시 채점해요`, 'Thinking face', 3000); }
+    const msg = [];
+    if (pc.part.length) msg.push(`빈 칸이 남았어요: ${pc.part.map(OC.nm).join(', ')} (빈 칸을 채우고 다시 채점)`);
+    if (pc.fmt.length) msg.push(`대분수는 띄어 써요 (예: 1 1/4): ${pc.fmt.map(OC.nm).join(', ')}`);
+    if (msg.length) { sfx('bad'); toast(msg.join(' · '), 'Thinking face', 4200); }
+    else if (ns.bad) { sfx('bad'); vibrate(30); toast(`다시 풀어 볼 문제 ${ns.bad}개! 고쳐 적고 다시 채점해요`, 'Thinking face', 3000); }
     else if (ns.pass) { sfx('good'); vibrate(15); toast('입력한 문제 모두 통과!', 'Party popper'); }
     setBusy(false);
   }
   function finish() {
+    // 적어 놓고 채점 안 한 답이 있으면 먼저 채점 · 안 푼 문제가 있으면 한 번 더 묻기
+    const pend = sheet.blocks.flatMap((b) => shown(b)).filter((it) => !it.hold && !((q[it.key] || {}).st === 'ok' || (q[it.key] || {}).st === 'lock' || (q[it.key] || {}).st === 'chk') && (inp[it.key] || []).some(filled) && JSON.stringify(inp[it.key]) !== JSON.stringify((q[it.key] || {}).i));
+    if (pend.length) { sfx('bad'); return toast(`적어 놓은 답을 먼저 채점해요: ${pend.map(OC.nm).join(', ')}`, 'Thinking face', 3200); }
+    if (s.todo && !confirm(`아직 안 적은 문제가 ${s.todo}개 있어요. 오늘 안 푼 문제가 맞으면 완료해요.`)) return;
     const r = OC.passCheck(kid.id, date, task, sheet, q, rng);
     onPass(r);
   }
-  const row = (it) => {
+  const box1 = (it, i, c, m, s, done, ph = '', w = '100%') => { const k = `${it.key}|${i}|${c}|${s}`; return html`<input class="input" data-k=${k} data-kind=${m.kind} data-ko=${m.ko ? '1' : '0'} inputmode=${pen ? 'none' : m.kind === 'text' ? 'text' : 'numeric'} placeholder=${done ? '' : ph}
+      style=${`height:${m.kind === 'text' ? 36 : 32}px;padding:0 6px;font-size:16px;width:${w};min-width:0;text-align:${m.kind === 'text' ? 'left' : 'center'}` + (pen && fk === k && !done ? ';outline:3px solid #60A5FA;outline-offset:1px' : '')} disabled=${done} autocomplete="off" autocapitalize="off" spellcheck="false"
+      value=${subVal(it.key, i, c, m.kind, s)} onFocus=${(e) => { focus.current = addr(e.target); setFk(k); }}
+      onInput=${(e) => setSub(it.key, i, c, m.kind, s, e.target.value)} />`; };
+  // 칸 하나 (모양별): 대분수 □ □/□ · 분수 □/□ · 부등호 버튼 · 좌표 ( □ , □ ) · 글자
+  const cellBox = (it, i, c, m, done) => {
+    const bar = html`<div style="height:2px;background:#334155;border-radius:2px;margin:2px 0"></div>`;
+    const frac = (s0) => html`<div class="stack" style="width:46px;gap:0">${box1(it, i, c, m, s0, done, '', '46px')}${bar}${box1(it, i, c, m, s0 + 1, done, '', '46px')}</div>`;
+    if (m.kind === 'mixed') return html`<div class="row" style="gap:3px;align-items:center">${box1(it, i, c, m, 0, done, '', '42px')}${frac(1)}</div>`;
+    if (m.kind === 'frac') return frac(0);
+    if (m.kind === 'coord') return html`<div class="row" style="gap:2px;align-items:center"><b>(</b>${box1(it, i, c, m, 0, done, 'x', '48px')}<b>,</b>${box1(it, i, c, m, 1, done, 'y', '48px')}<b>)</b></div>`;
+    if (m.kind === 'sign') { const cur = cellsVal(it.key, i)[c] || ''; return html`<div class="row" style="gap:3px">${['<', '=', '>'].map((g) => html`<button key=${g} class=${'btn sm' + (cur === g ? ' primary' : '')} style="height:34px;min-width:38px;font-size:18px;padding:0" disabled=${done} onPointerDown=${(e) => e.preventDefault()} onClick=${() => setSub(it.key, i, c, 'sign', 0, cur === g ? '' : g)}>${g}</button>`)}</div>`; }
+    if (m.kind === 'num') return box1(it, i, c, m, 0, done, m.hint, '72px');
+    return box1(it, i, c, m, 0, done, m.hint);
+  };
+  const partInputs = (it, i, p, done) => html`<div class="stack" style="gap:2px;width:100%;min-width:0">${p.head ? html`<span class="tiny muted">${p.head}</span>` : ''}
+      <div class="row wrap" style="gap:6px;align-items:center">${p.cells.map((m, c) => html`<div key=${c} class="row" style=${`gap:3px;align-items:center;${m.kind === 'text' ? (p.cells.length > 1 ? 'flex:1 1 70px;min-width:62px;max-width:160px' : 'flex:1 1 120px') : 'flex:none'}`}>${m.lab ? html`<span class="tiny bold" style="white-space:nowrap">${m.lab}${m.sep === '=' ? ' =' : ''}</span>` : ''}${cellBox(it, i, c, m, done)}</div>`)}</div></div>`;
+  const stOf = (it) => {
     const c = q[it.key] || {};
     const ui = ST_UI[c.st] || null;
     const done = c.st === 'ok' || c.st === 'lock' || c.st === 'chk';
     const left = OC.MAX_TRIES - (Number(c.n) || 0);
-    return html`<div key=${it.key} style=${`display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid ${ui ? ui.c + '33' : 'var(--line)'};background:${ui ? ui.bg : '#fff'}`}>
+    const tag = html`<span class="tiny bold" style=${`min-width:54px;text-align:right;color:${ui ? ui.c : 'var(--muted)'}`}>${ui ? (c.st === 'bad' ? `✗ 기회 ${left}` : c.st === 'ok' ? '✓ 맞음' : '아빠 확인') : ''}</span>`;
+    return { c, ui, done, tag };
+  };
+  const row = (it) => {
+    const { ui, done, tag } = stOf(it);
+    return html`<div key=${it.key} style=${`display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid ${ui ? ui.c + '33' : 'var(--line)'};background:${ui ? ui.bg : '#fff'}` + (wideOf([it]) > 6 ? ';grid-column:1/-1' : wideOf([it]) > 3.5 ? ';grid-column:span 2' : '')}>
       <b class="small" style="min-width:34px">${it.no}번</b>
       ${it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>`
         : html`<div class="grow row wrap" style="gap:4px;min-width:0">${it.parts.map((p, i) => p.hold ? html`<span key=${i} class="tiny muted">${p.lab} 아빠</span>`
-          : html`<label key=${i} class="row" style="gap:3px;flex:1 1 90px;min-width:80px">${p.lab && html`<span class="tiny bold">${p.lab}</span>`}
-            <input class="input" style="height:36px;padding:0 8px;font-size:16px;width:100%" disabled=${done} autocomplete="off" autocapitalize="off" spellcheck="false"
-              value=${(inp[it.key] || [])[i] || ''} onFocus=${(e) => { focus.current = { key: it.key, i, el: e.target }; }}
-              onInput=${(e) => setVal(it.key, i, e.target.value)} /></label>`)}</div>
-          <span class="tiny bold" style=${`min-width:54px;text-align:right;color:${ui ? ui.c : 'var(--muted)'}`}>${ui ? (c.st === 'bad' ? `✗ 기회 ${left}` : c.st === 'ok' ? '✓ 맞음' : '아빠 확인') : ''}</span>`}
+          : html`<div key=${i} class="row" style="gap:3px;flex:1 1 90px;min-width:80px">${p.lab && html`<span class="tiny bold">${p.lab}</span>`}
+            ${partInputs(it, i, p, done)}</div>`)}</div>
+          ${tag}`}
     </div>`;
   };
+  // ①②처럼 나뉜 문제: 한 카드 안에서 칸마다 따로 맞음/틀림
+  const WT = { mixed: 2.2, frac: 1.4, coord: 2, sign: 2.4, num: 1.2, text: 2 };
+  const wideOf = (its) => its.reduce((n, it) => Math.max(n, ...it.parts.map((p) => (p.cells ? p.cells.reduce((w, m) => w + (WT[m.kind] || 2), 0) : 1))), 1);
+  const groupCard = (its) => html`<div key=${its[0].key} style=${'display:flex;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid var(--line);background:#fff' + (wideOf(its) > 6 ? ';grid-column:1/-1' : wideOf(its) > 3.5 ? ';grid-column:span 2' : '')}>
+      <b class="small" style="min-width:34px;padding-top:9px">${its[0].no}번</b>
+      <div class="grow stack" style="gap:3px;min-width:0">${its.map((it) => { const { ui, done, tag } = stOf(it); return html`<div key=${it.key} class="row" style=${`gap:4px;align-items:center;padding:2px 4px;border-radius:8px;background:${ui ? ui.bg : 'transparent'}`}>
+        <span class="tiny bold" style="min-width:22px">${it.sub}</span>
+        ${it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>` : html`<div class="grow" style="min-width:0">${partInputs(it, 0, it.parts[0], done)}</div>${tag}`}
+      </div>`; })}</div>
+    </div>`;
+  const groupsOf = (list) => list.reduce((g, it) => { const l = g[g.length - 1]; if (it.sub && l && l[0].sub && l[0].no === it.no) l.push(it); else g.push([it]); return g; }, []);
   return html`<${Modal} title="채점" icon="Memo" wide=${true} onClose=${onClose}>
-    <div class="stack" style="gap:10px">
+    <div class="stack" style="gap:10px" ref=${box}>
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 같은 문제를 3번 틀리면 아빠가 봐요.
-        <div class="tiny muted" style="margin-top:4px">분수 3/4 · 대분수 2와 3/4 · ①은 1, ㉠은 ㄱ · 답이 여러 개면 쉼표(,) · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
+        <div class="tiny muted" style="margin-top:4px">칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
       ${sheet.blocks.map((b) => html`<div key=${b.from} class="stack" style="gap:6px">
         <div class="row wrap" style="gap:8px;align-items:center"><b class="small">${b.label}</b>
           ${b.wide && html`<span class="tiny muted">오늘 푼 번호:</span>
-            <select class="select" style="height:32px;width:auto" value=${rng[b.from][0]} onChange=${(e) => setRng((r) => ({ ...r, [b.from]: [Number(e.target.value), Math.max(Number(e.target.value), r[b.from][1])] }))}>${b.qs.map((x, i) => html`<option value=${i}>${x.no}번</option>`)}</select>
+            <select class="select" style="height:32px;width:auto" value=${rng[b.from][0]} onChange=${(e) => setRng((r) => ({ ...r, [b.from]: [Number(e.target.value), Math.max(Number(e.target.value), r[b.from][1])] }))}>${b.qs.map((x, i) => html`<option value=${i}>${OC.nm(x)}</option>`)}</select>
             <span class="tiny">~</span>
-            <select class="select" style="height:32px;width:auto" value=${rng[b.from][1]} onChange=${(e) => setRng((r) => ({ ...r, [b.from]: [Math.min(Number(e.target.value), r[b.from][0]), Number(e.target.value)] }))}>${b.qs.map((x, i) => html`<option value=${i}>${x.no}번</option>`)}</select>`}
+            <select class="select" style="height:32px;width:auto" value=${rng[b.from][1]} onChange=${(e) => setRng((r) => ({ ...r, [b.from]: [Math.min(Number(e.target.value), r[b.from][0]), Number(e.target.value)] }))}>${b.qs.map((x, i) => html`<option value=${i}>${OC.nm(x)}</option>`)}</select>`}
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px">${shown(b).map(row)}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px">${groupsOf(shown(b)).map((g) => (g[0].sub ? groupCard(g) : row(g[0])))}</div>
       </div>`)}
       <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
+        <div class="row" style="gap:6px;align-items:center"><button class="btn sm" style=${'height:32px;padding:0 10px;' + (pen ? 'background:#EEF2FF;color:#3730A3' : '')} onPointerDown=${(e) => e.preventDefault()} onClick=${togglePen}><${Icon} name=${pen ? 'pencil' : 'square-pen'} size=${16} />${pen ? '손글씨로 적는 중 · 키보드로 바꾸기' : '키보드로 적는 중 · 손글씨로 바꾸기'}</button>${pen ? html`<span class="tiny muted">파란 테두리 칸에 들어가요. 칸을 눌러서 바꿔요</span>` : ''}</div>
+        ${pen && html`<${InkPad} onText=${penText} onKey=${penKey} height=${120} autoKo=${!!(focus.current && focus.current.ko)} k=${fk} />`}
         <div class="row wrap" style="gap:4px">${SYMS.map((ch) => html`<button key=${ch} class="btn sm" style="height:32px;min-width:36px;padding:0 8px" onPointerDown=${(e) => e.preventDefault()} onClick=${() => addSym(ch)}>${ch}</button>`)}</div>
         ${graded && html`<div class="small">맞음 <b>${s.ok}</b> · 다시 풀기 <b style="color:#BE123C">${s.bad}</b>${s.lock + s.chk ? html` · 아빠 확인 <b>${s.lock + s.chk}</b>` : ''}${s.hold ? html` · 아빠가 채점 ${s.hold}` : ''}${s.todo ? html` · 안 푼 문제 ${s.todo}` : ''}</div>`}
         <div class="row wrap" style="gap:8px;justify-content:flex-end">
@@ -102,10 +196,11 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
 export function OatPickAfter({ kid, date, task, wrong, onClose }) {
   const pages = O.pagesFor(kid, date, task.id);
   const [pg, setPg] = useState(pages.length === 1 ? pages[0] : null);
-  if (pg) return html`<${OatPicker} kid=${kid} page=${pg} by=${kid.id} hint=${wrong} onClose=${onClose} />`;
+  const one = wrong.filter((w, i, a) => a.findIndex((x) => x.no === w.no && x.page === w.page) === i); // ①② 둘 다 틀려도 한 문제
+  if (pg) return html`<${OatPicker} kid=${kid} page=${pg} by=${kid.id} hint=${one} onClose=${onClose} />`;
   return html`<${Modal} title="틀렸던 문제 오답노트에 넣기" icon="Memo" onClose=${onClose}>
     <div class="stack" style="gap:10px">
-      <div class="small">처음에 틀린 문제: <b>${wrong.map((w) => `${w.no}번`).join(', ')}</b></div>
+      <div class="small">처음에 틀린 문제: <b>${wrong.map((w) => `${w.no}번${w.sub ? ' ' + w.sub : ''}`).join(', ')}</b></div>
       <div class="tiny muted">사진을 골라서 그 문제를 네모로 감싸요</div>
       ${pages.map((p) => html`<button key=${p.id} class="list-row" style="text-align:left;width:100%" onClick=${() => setPg(p)}><${Icon} name="image" size=${18} /><div class="grow small">${p.title}</div></button>`)}
       <button class="btn" onClick=${onClose}>나중에 할게요</button>
@@ -154,7 +249,7 @@ function CheckCard({ kid, c }) {
   const qs = sh ? OC.allQs(sh, c.rng) : [];
   const look = qs.filter((it) => q[it.key] && (q[it.key].st === 'chk' || q[it.key].st === 'lock'));
   const holds = qs.filter((it) => it.hold);
-  const firstWrong = (c.wrong || []).map((w) => `${w.no}번`).join(', ');
+  const firstWrong = (c.wrong || []).map((w) => `${w.no}번${w.sub ? ' ' + w.sub : ''}`).join(', ');
   return html`<div class="card flat" style="padding:12px">
     <div class="row wrap" style="gap:6px;align-items:center"><b class="small grow">${md(c.date)} ${c.title}</b>
       ${c.status === 'skip' && html`<span class="badge warn">답 입력 안 함</span>`}
@@ -162,8 +257,8 @@ function CheckCard({ kid, c }) {
       ${c.status === 'pass' && html`<span class="badge good">답 입력 통과</span>`}</div>
     ${c.status === 'pass' && html`<div class="tiny muted" style="margin-top:4px">맞음 ${(c.cnt || {}).ok || 0}${firstWrong ? ` · 처음 틀림(오늘 고침): ${firstWrong}` : ''}${(c.cnt || {}).todo ? ` · 안 푼 문제 ${(c.cnt || {}).todo}` : ''}</div>`}
     ${look.length > 0 && html`<div class="stack" style="gap:4px;margin-top:8px"><b class="tiny">아빠 확인 (아이 답 ↔ 정답)</b>
-      ${look.map((it) => html`<div key=${it.key} class="small">${it.no}번 <span class="tiny muted">${q[it.key].st === 'lock' ? '3번 틀림' : '모양이 달라요'}</span>: <b>${(q[it.key].i || []).filter(Boolean).join(' / ') || '-'}</b> ↔ <b>${it.ans}</b></div>`)}</div>`}
-    ${holds.length > 0 && c.status !== 'skip' && html`<div class="tiny" style="margin-top:6px">책에서 확인: ${holds.map((it) => `${it.no}번(${it.why})`).join(', ')}</div>`}
+      ${look.map((it) => html`<div key=${it.key} class="small">${OC.nm(it)} <span class="tiny muted">${q[it.key].st === 'lock' ? '3번 틀림' : '모양이 달라요'}</span>: <b>${(q[it.key].i || []).map((v) => (Array.isArray(v) ? v.join(', ') : v)).filter(Boolean).join(' / ') || '-'}</b> ↔ <b>${it.ans}</b></div>`)}</div>`}
+    ${holds.length > 0 && c.status !== 'skip' && html`<div class="tiny" style="margin-top:6px">책에서 확인: ${holds.map((it) => `${OC.nm(it)}(${it.why})`).join(', ')}</div>`}
     ${sh === undefined && html`<div class="tiny muted" style="margin-top:6px">정답표 확인 중…</div>`}
     ${(c.status === 'skip' || c.status === 'redo') ? html`<div class="stack" style="gap:6px;margin-top:10px">
         ${c.status === 'redo' && c.fix && html`<div class="tiny">표시했던 문제: <b>${c.fix}</b></div>`}
