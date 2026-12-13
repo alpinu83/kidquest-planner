@@ -8,6 +8,7 @@ import { BIBLE_VERSES } from '../data/bible.js';
 import { VOCAB_WORDS } from '../data/vocab.js';
 import { VOCAB_EXTRA } from '../data/vocab-extra.js';
 import { oatGateLeft } from './oat.js';
+import { blocksGate } from './oatcheck.js';
 
 const S = () => db.getState();
 export const kidPath = (kidId, rest = '') => `kids/${kidId}${rest ? '/' + rest : ''}`;
@@ -79,7 +80,8 @@ export function mathGate(kid, date = todayKey(0)) {
   for (let d = start; d <= date; d = addDays(d, 1)) {
     for (const t of tasksFor(kid, d, true)) if (isGateTask(t) && !(t.dueDate && t.dueDate > date)) all.push({ ...t, date: d });
   }
-  const left = all.filter((t) => !t.done);
+  // 아빠가 틀린 번호를 표시한 숙제는 아이가 다시 풀 때까지 안 끝난 것으로 봄
+  const left = all.filter((t) => !t.done || blocksGate(kid, t.date, t.id));
   // 주말에는 다음 주로 넘어온 오답 다시 풀기까지 제출해야 열림
   const oat = weekend ? oatGateLeft(kid, date) : 0;
   return { locked: left.length > 0 || oat > 0, left, overdue: left.filter((t) => t.date < date), total: all.length, weekend, oat };

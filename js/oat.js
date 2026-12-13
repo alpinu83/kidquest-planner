@@ -8,6 +8,7 @@
 //   kids/{아이}/oat/pages/{쪽사진ID} = { date, taskId, title, book, part, pages[], at, by, status }
 //   kids/{아이}/oat/items/{오답ID}   = { at, date, book, part, page, no, media, from, due, status, parent, sub, rounds, log }
 //   kids/{아이}/oat/skips/{날짜}/{할일ID} = 사진 없이 시작한 시각
+//   kids/{아이}/oat/checks/{날짜}/{할일ID} = 답 입력 채점 기록 (js/oatcheck.js)
 //   media/{가족}/{ID} = 사진 (가족 동기화 스트림에 섞이지 않게 따로 저장)
 //   media/{가족}/oatAns_{책키} = 정답표 JSON 문자열 {p{쪽}: {번호: 정답}} (Aside가 답지 사진에서 옮겨 적음)
 // 쪽 사진은 2주 뒤 자동 삭제, 오답 문제·풀이는 3개월마다 드라이브로 백업 후 정리 (Aside 루틴)
@@ -45,7 +46,7 @@ export function bookInfo(t) {
 export const bookKey = (book) => String(book || '').trim().replace(/[.#$\[\]\/\s]+/g, '_');
 export const partKey = (part) => String(part || '').toLowerCase().replace(/[.#$\[\]\/\s]+/g, '');
 export const normNo = (no) => String(no || '').trim().replace(/번$/, '').replace(/^0+(?=\d)/, '').replace(/\s+/g, '');
-export const itemLabel = (it) => [it.book, it.page ? `${it.page}쪽` : '', it.no ? `${normNo(it.no)}번` : ''].filter(Boolean).join(' · ');
+export const itemLabel = (it) => [it.book, it.pages || (it.page ? `${it.page}쪽` : ''), it.no ? `${normNo(it.no)}번` : ''].filter(Boolean).join(' · ');
 
 // ---------- 주말 계산 (월~일 한 주) ----------
 export const satOf = (d) => addDays(d, -((dowOf(d) + 6) % 7) + 5); // 그 주 토요일 (일요일이면 어제)

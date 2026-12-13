@@ -1,0 +1,154 @@
+// 답 입력 채점 (v2.16.0)
+// 수학 숙제를 다 풀고 완료를 누르면 문제별 답을 입력 → 바로 맞음/틀림 (정답은 안 보여줌)
+// - 틀린 문제는 그날 다시 풀어 고쳐 적기, 같은 문제 3번 틀리면 입력 잠금 → 아빠 확인
+// - 입력한 문제가 모두 맞아야(또는 아빠 확인으로 넘어가야) 숙제 완료
+// - 처음에 틀린 문제는 오늘 고쳐도 주말 오답노트에 들어감 (쪽 사진에서 고르기, 사진이 없으면 자동 등록)
+// - 풀이 참조·그림·예시 답·서술형 문제는 입력 없이 아빠 확인
+// - "답 입력 안 하고 완료"를 고르면 아빠가 채점 → 틀린 번호 표시 → 아이가 다시 풀기 → 아빠 확인
+// 저장: kids/{아이}/oat/checks/{날짜}/{할일ID} = { at, title, book, part, status, q, wrong, ... }
+//   status: open(입력 중) · pass(통과) · skip(입력 안 함) · fix(아빠가 틀린 번호 표시) · redo(아이가 다시 풀었음) · closed(아빠 확인 끝)
+//   q/{문제키} = { i: [칸별 입력], n: 채점 횟수, st: ok|bad|chk|lock, w: 처음에 틀렸는지 }
+import * as db from './store.js';
+import * as O from './oat.js';
+import { partsOf, judge } from './answer.js';
+import { uid } from './util.js';
+
+export const MAX_TRIES = 3;
+const S = () => db.getState();
+
+export const ansOn = (kid) => !!kid && ((kid.limits || {}).oatAnswer !== false);
+export const setAnsOn = (kidId, v) => db.set(`kids/${kidId}/limits/oatAnswer`, !!v);
+export const checkOf = (kid, date, taskId) => ((((kid && kid.oat) || {}).checks || {})[date] || {})[taskId] || null;
+export const wantsCheck = (kid, date, t) => ansOn(kid) && O.isOatTask(t) && !t.done && !t.lockedDone;
+
+// 숙제 쪽의 정답표 묶음 (같은 번호표가 이어지는 쪽끼리 한 묶음)
+export async function sheetFor(t) {
+  const info = O.bookInfo(t);
+  if (!info.pages.length) return null;
+  const a = await O.answersFor(info.book);
+  if (!a) return null;
+  const sec = a[O.partKey(info.part)];
+  const base = sec && typeof sec === 'object' ? sec : a;
+  const same = (x, y) => !!x && !!y && JSON.stringify(x) === JSON.stringify(y);
+  const blocks = [];
+  for (const p of info.pages) {
+    const tbl = base[`p${p}`];
+    if (!tbl || typeof tbl !== 'object') continue;
+    const last = blocks[blocks.length - 1];
+    if (last && same(last.tbl, tbl) && last.pages[last.pages.length - 1] === p - 1) { last.pages.push(p); continue; }
+    blocks.push({ pages: [p], tbl });
+  }
+  if (!blocks.length) return null;
+  for (const b of blocks) {
+    const f = b.pages[0], l = b.pages[b.pages.length - 1];
+    b.from = f;
+    b.label = f === l ? `${f}쪽` : `${f}~${l}쪽`;
+    // 같은 번호표가 숙제 범위 밖 쪽까지 이어지면(단원 문제 묶음) 오늘 푼 번호만 고르게 함
+    b.wide = same(base[`p${f - 1}`], b.tbl) || same(base[`p${l + 1}`], b.tbl);
+    b.qs = Object.keys(b.tbl).sort((x, y) => (parseInt(x, 10) - parseInt(y, 10)) || String(x).localeCompare(String(y)))
+      .map((no) => ({ key: `${f}_${String(no).replace(/[.#$\[\]\/\s]/g, '')}`, no, ans: String(b.tbl[no]), parts: partsOf(b.tbl[no]) }));
+    b.qs.forEach((q) => { q.hold = q.parts.every((p) => p.hold); q.why = q.hold ? q.parts[0].hold : ''; });
+    delete b.tbl;
+  }
+  return { book: info.book, part: info.part, pages: info.pages, blocks };
+}
+
+// rng = { 블록 첫쪽: [시작 index, 끝 index] } 단원 묶음에서 오늘 푼 번호 범위 (없으면 전부)
+export const inRange = (b, i, rng) => { const r = rng && rng[b.from]; return !r || (i >= r[0] && i <= r[1]); };
+export const allQs = (sheet, rng = null) => (sheet ? sheet.blocks.flatMap((b) => b.qs.map((q, i) => ({ ...q, block: b, idx: i })).filter((q) => inRange(b, q.idx, rng))) : []);
+
+// 한 번 채점 (순수 함수) → 새 q
+export function gradeRound(sheet, q0, inputs, rng = null) {
+  const q = { ...(q0 || {}) };
+  for (const it of allQs(sheet, rng)) {
+    if (it.hold) continue;
+    const cur = q[it.key] || {};
+    if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
+    const inp = (inputs[it.key] || []).map((v) => String(v || ''));
+    const j = judge(it.ans, inp);
+    if (j.st === '' || j.st === 'hold') { if (cur.n) q[it.key] = { ...cur, i: inp }; continue; }
+    const n = (Number(cur.n) || 0) + 1;
+    let st = j.st;
+    if (st === 'bad' && n >= MAX_TRIES) st = 'lock';
+    q[it.key] = { i: inp, n, st, r: j.res, w: !!cur.w || (n === 1 && st !== 'ok' && st !== 'chk') };
+  }
+  return q;
+}
+
+export function summary(sheet, q = {}, rng = null) {
+  const s = { ok: 0, bad: 0, lock: 0, chk: 0, hold: 0, todo: 0, wrong: [] };
+  for (const it of allQs(sheet, rng)) {
+    if (it.hold) { s.hold++; continue; }
+    const c = q[it.key];
+    if (!c || !c.n) { s.todo++; continue; }
+    s[c.st] = (s[c.st] || 0) + 1;
+    if (c.w) s.wrong.push(it);
+  }
+  s.tried = s.ok + s.bad + s.lock + s.chk;
+  s.pass = s.tried > 0 && s.bad === 0;
+  return s;
+}
+
+const base = (kidId, date, taskId) => `kids/${kidId}/oat/checks/${date}/${taskId}`;
+const head = (t, sheet) => ({ title: t.title || '', book: (sheet && sheet.book) || '', part: (sheet && sheet.part) || '' });
+
+export function saveRound(kidId, date, t, sheet, q, rng = null) {
+  const old = checkOf({ ...(S().kids || {})[kidId] }, date, t.id) || {};
+  db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null });
+}
+
+// 통과: 처음 틀린 문제는 주말 오답노트로 (쪽 사진이 있으면 아이가 사진에서 고르고, 없으면 사진 없이 자동 등록)
+export function passCheck(kidId, date, t, sheet, q, rng = null) {
+  const s = summary(sheet, q, rng);
+  const kid = { id: kidId, ...((S().kids || {})[kidId] || {}) };
+  const hasPhoto = O.pagesFor(kid, date, t.id).length > 0;
+  const wrong = s.wrong.map((it) => ({ key: it.key, no: String(it.no), page: it.block.from, pages: it.block.label }));
+  const ups = {
+    [base(kidId, date, t.id)]: {
+      ...(checkOf(kid, date, t.id) || {}), ...head(t, sheet), at: (checkOf(kid, date, t.id) || {}).at || Date.now(), upd: Date.now(),
+      status: 'pass', passAt: Date.now(), q, rng: rng || null, wrong, cnt: { ok: s.ok, chk: s.chk, lock: s.lock, hold: s.hold, todo: s.todo }, viaPhoto: hasPhoto
+    }
+  };
+  if (!hasPhoto) {
+    for (const w of wrong) {
+      const oid = uid('oq');
+      ups[`kids/${kidId}/oat/items/${oid}`] = {
+        id: oid, at: Date.now(), date, book: sheet.book || '', part: sheet.part || '', page: w.page, pages: w.pages, no: O.normNo(w.no), media: null, from: `chk_${date}_${t.id}`,
+        taskId: t.id, due: O.dueFor(date), status: 'open', parent: false, rounds: 0, by: kidId, auto: true
+      };
+    }
+  }
+  db.multi(ups);
+  return { wrong, hasPhoto };
+}
+
+export function skipCheck(kidId, date, t) {
+  db.set(base(kidId, date, t.id), { title: t.title || '', at: Date.now(), upd: Date.now(), status: 'skip' });
+}
+
+// ---------- 부모 ----------
+export function parentFix(kidId, date, taskId, fix) {
+  db.multi({ [`${base(kidId, date, taskId)}/status`]: 'fix', [`${base(kidId, date, taskId)}/fix`]: String(fix || '').trim(), [`${base(kidId, date, taskId)}/fixAt`]: Date.now() });
+}
+export function kidRedo(kidId, date, taskId) {
+  db.multi({ [`${base(kidId, date, taskId)}/status`]: 'redo', [`${base(kidId, date, taskId)}/redoAt`]: Date.now() });
+}
+export function parentClose(kidId, date, taskId) {
+  db.multi({ [`${base(kidId, date, taskId)}/status`]: 'closed', [`${base(kidId, date, taskId)}/closedAt`]: Date.now() });
+}
+
+export function checksOf(kid) {
+  const out = [];
+  for (const [d, m] of Object.entries(((kid && kid.oat) || {}).checks || {})) for (const [tid, c] of Object.entries(m || {})) if (c) out.push({ ...c, date: d, taskId: tid });
+  return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0)));
+}
+// 아빠가 볼 것: 입력 안 함, 다시 풀었음, 통과했지만 아빠 확인 문제(모양·3번 틀림·그림/풀이)가 남은 것
+export const needsParent = (c) => c.status === 'skip' || c.status === 'redo' || (c.status === 'pass' && !c.ack && c.cnt && (c.cnt.chk || c.cnt.lock || c.cnt.hold));
+export const parentList = (kid) => checksOf(kid).filter(needsParent);
+export function parentAck(kidId, date, taskId) {
+  db.multi({ [`${base(kidId, date, taskId)}/ack`]: Date.now() });
+}
+// 아빠가 틀린 번호를 표시했는데 아직 다시 안 풀었으면 수학 잠금 유지
+export const blocksGate = (kid, date, taskId) => { const c = checkOf(kid, date, taskId); return !!c && c.status === 'fix'; };
+export const kidFixList = (kid) => checksOf(kid).filter((c) => c.status === 'fix');
+export const parentBadge = (kids) => kids.reduce((n, k) => n + parentList(k).length, 0);
