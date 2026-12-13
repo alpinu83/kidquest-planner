@@ -84,6 +84,11 @@ export async function savePage(kidId, date, t, dataUrl, by) {
   db.set(`kids/${kidId}/oat/pages/${pid}`, { id: pid, date, taskId: t.id, title: t.title || '', book: b.book, part: b.part, pages: b.pages, at: Date.now(), by: by || kidId, status: 'new' });
   return pid;
 }
+// 잘못 찍은 쪽 사진 지우기 (찍는 창에서 다시 찍을 때)
+export async function deletePage(kidId, pid) {
+  db.set(`kids/${kidId}/oat/pages/${pid}`, null);
+  await db.deleteMedia(pid);
+}
 export function skipPhoto(kidId, date, t) {
   db.set(`kids/${kidId}/oat/skips/${date}/${t.id}`, Date.now());
 }
