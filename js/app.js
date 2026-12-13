@@ -6,6 +6,7 @@ import { ParentApp } from './ui/parent.js';
 import { PetStage } from './ui/pet.js';
 import { Avatar, PushLostBanner } from './ui/talk.js';
 import { runRollover } from './rollover.js';
+import { purgeOldPages } from './oat.js';
 import * as db from './store.js';
 import * as M from './model.js';
 import { getMe, setMe, isParentId, parentDeviceOk, rememberParentDevice, memberInfo, unreadCount, talkMsgs, PARENTS, syncPush } from './members.js';
@@ -55,6 +56,7 @@ function App() {
       const s = db.getStatus();
       if (s.status !== 'online' || s.pending > 0) { if (tries < 24) setTimeout(() => roll(tries + 1), 5000); return; }
       for (const k of M.kidsList()) { try { runRollover(k); } catch (_) {} }
+      purgeOldPages().catch(() => {});
     };
     setTimeout(roll, 4000);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { setTimeout(roll, 4000); syncPush(getMe()); } });

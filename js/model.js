@@ -7,6 +7,7 @@ import { CREATIVE } from '../data/missions.js';
 import { BIBLE_VERSES } from '../data/bible.js';
 import { VOCAB_WORDS } from '../data/vocab.js';
 import { VOCAB_EXTRA } from '../data/vocab-extra.js';
+import { oatGateLeft } from './oat.js';
 
 const S = () => db.getState();
 export const kidPath = (kidId, rest = '') => `kids/${kidId}${rest ? '/' + rest : ''}`;
@@ -72,17 +73,20 @@ export function mathGate(kid, date = todayKey(0)) {
   const lim = (kid && kid.limits) || {};
   const dw = dowOf(date);
   const weekend = dw === 0 || dw === 6;
-  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], overdue: [], total: 0, weekend };
+  if (!kid || lim.mathGate === false || lim.mathPass === date) return { locked: false, left: [], overdue: [], total: 0, weekend, oat: 0 };
   const start = weekend ? weekStart(date) : date;
   const all = [];
   for (let d = start; d <= date; d = addDays(d, 1)) {
     for (const t of tasksFor(kid, d, true)) if (isGateTask(t) && !(t.dueDate && t.dueDate > date)) all.push({ ...t, date: d });
   }
   const left = all.filter((t) => !t.done);
-  return { locked: left.length > 0, left, overdue: left.filter((t) => t.date < date), total: all.length, weekend };
+  // 주말에는 다음 주로 넘어온 오답 다시 풀기까지 제출해야 열림
+  const oat = weekend ? oatGateLeft(kid, date) : 0;
+  return { locked: left.length > 0 || oat > 0, left, overdue: left.filter((t) => t.date < date), total: all.length, weekend, oat };
 }
 export const gateLabel = (t) => (t.date && t.date !== todayKey(0) ? `${Number(t.date.slice(5, 7))}/${Number(t.date.slice(8))} ` : '') + t.title;
-export const mathGateMsg = (g, doWhat) => `수학·구몬 숙제 ${g.left.length}개${g.overdue && g.overdue.length ? `(밀린 것 ${g.overdue.length}개 포함)` : ''}를 끝내면 ${doWhat}`;
+export const gateText = (g) => [g.left.length ? `수학·구몬 숙제 ${g.left.length}개${g.overdue && g.overdue.length ? `(밀린 것 ${g.overdue.length}개 포함)` : ''}` : '', g.oat ? `오답 다시 풀기 ${g.oat}문제` : ''].filter(Boolean).join(' + ');
+export const mathGateMsg = (g, doWhat) => `${gateText(g)}를 끝내면 ${doWhat}`;
 
 // ---------- 아이별 비밀번호 (형제끼리 서로 프로필 못 보게) ----------
 // 저장: kids/{아이}/lock = { hash, at } (숫자 그대로 저장하지 않고 해시만)
