@@ -348,10 +348,115 @@ async function runFamily(fam, env, opt = {}) {
   return log;
 }
 
+
+// ---------- AI 사진 판독 (Gemini) ----------
+// 아이가 찍은 문제집 사진에서 '아이가 쓴 답'만 읽어 옴. 정답은 보내지 않음 (채점은 앱 규칙이 함)
+// Secret: GEMINI_KEY (구독 Pro 크레딧 키, 1순위) · GEMINI_KEY_FREE (무료 키, 백업) · 선택 변수: GEMINI_MODEL, GEMINI_MODEL_FREE, AI_DAILY_MAX (가족당 하루 최대, 기본 150)
+// 요청: POST /ai/status  {family}  → {on, max, used}
+//       POST /ai/read    본문 = 메타 JSON 한 줄 + "\n" + JPEG base64  → {ok, items:[{key, cells:[…], sure}], model}
+const AI_KINDS = { mixed: '대분수 (예: 2 1/4)', frac: '분수 (예: 3/4)', coord: '좌표 (예: (3,-2))', sign: '부등호 하나 (<, =, >)', num: '수', text: '수·식·글자·기호' };
+const aiFamOk = (fam, env) => String(env.FAMILY_CODE || '').split(',').map((s) => s.trim()).includes(fam);
+const aiToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+const aiModels = (env) => [env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash'].filter((m, i, a) => m && a.indexOf(m) === i);
+// 무료 키: Flash(하루 한도 작음) → Flash-Lite(하루 한도 큼) 순서
+const aiFreeModels = (env) => [env.GEMINI_MODEL_FREE, env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].filter((m, i, a) => m && a.indexOf(m) === i);
+
+function aiPrompt(meta) {
+  const lines = (meta.items || []).slice(0, 160).map((it) => {
+    const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}: ${AI_KINDS[c.k] || AI_KINDS.text}`).join(' / ');
+    return `- key=${it.key} | ${it.label} | ${cs}`;
+  }).join('\n');
+  return [
+    '이 사진은 한국 초등·중등 수학 문제집 한 쪽(또는 펼친 두 쪽)이고, 아이가 연필로 답을 적었습니다.',
+    `책: ${meta.book || ''} ${meta.pages ? '· 쪽: ' + meta.pages : ''}`,
+    '할 일: 아래 목록의 문제마다 아이가 손으로 쓴 "최종 답"을 그대로 옮겨 적으세요.',
+    '규칙:',
+    '1. 문제를 풀거나 계산하지 마세요. 아이 답이 틀려 보여도 고치지 말고 쓴 그대로 옮기세요.',
+    '2. 인쇄된 글자(문제, 보기, 예시, 빈칸 안의 인쇄된 수)는 답이 아닙니다. 손글씨만 읽으세요.',
+    '3. 답 칸(네모, 빈칸, 밑줄, 괄호, "답:" 옆)에 쓴 최종 답만 옮기고, 풀이 과정의 중간 계산은 옮기지 마세요.',
+    '4. 답을 아예 안 쓴 문제는 cells를 빈 문자열로 두고 sure=false.',
+    '5. 썼지만 흐리거나 지워졌거나, 숫자·기호 하나라도 확실하지 않거나, 어느 문제의 답인지 확실하지 않으면 보이는 대로 적고 sure=false. 추측해서 sure=true로 하지 마세요.',
+    '6. 표기: 분수는 분자/분모 (3/4), 대분수는 "2 1/4", 거듭제곱은 x^2, 제곱근은 √3, π, 원문자는 ①②, 기호는 ㄱㄴ㉠, 부등호는 < > = ≤ ≥, 음수는 -, 단위(cm, 개 등)는 빼고 적으세요.',
+    '7. 각 문제의 cells는 목록에 적힌 칸 수와 같은 개수로, 칸 순서대로 채우세요.',
+    '8. 사진에 없는 쪽의 문제는 cells를 빈 문자열로, sure=false.',
+    '문제 목록:',
+    lines
+  ].join('\n');
+}
+
+async function aiUse(fam, add) {
+  const p = 'families/' + fam + '/aiUsage/' + aiToday();
+  const cur = (await getJson(p)) || {};
+  if (add) await putJson(p, { ...cur, ...Object.fromEntries(Object.entries(add).map(([k, v]) => [k, (Number(cur[k]) || 0) + v])), at: Date.now() });
+  return cur;
+}
+
+async function aiRead(meta, img, env) {
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'cells', 'sure'] } } }, required: ['items'] };
+  const head = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: aiPrompt(meta) }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema }
+  }).split('@@IMG@@');
+  const body = head[0] + img + head[1];
+  // 1순위: 구독(Pro 크레딧) 키 · 2순위: 무료 키 (구독 키가 한도·크레딧 소진·오류일 때)
+  const keys = [{ via: 'pro', key: env.GEMINI_KEY, models: aiModels(env) }, { via: 'free', key: env.GEMINI_KEY_FREE, models: aiFreeModels(env) }].filter((k) => k.key);
+  let last = 'off';
+  const tried = []; // 어느 키·모델이 왜 안 됐는지 (키 값은 안 남김)
+  for (const k of keys) {
+    for (const model of k.models) {
+      let r;
+      try {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k.key }, body });
+      } catch (_) { last = 'net'; tried.push(k.via + ':' + model + ':net'); continue; }
+      if (r.status === 404) { last = 'model'; tried.push(k.via + ':' + model + ':404'); continue; }
+      const t = await r.text();
+      if (!r.ok) tried.push(k.via + ':' + model + ':' + r.status + ':' + ((/"status":\s*"([A-Z_]+)"/.exec(t) || [])[1] || '') + ':' + ((/"message":\s*"([^"]{0,120})/.exec(t) || [])[1] || ''));
+      if (r.status === 429) { last = 'busy'; continue; } // 이 모델 한도 → 다음 모델, 다 막히면 다음 키
+      if (r.status === 401 || r.status === 402 || r.status === 403 || (r.status === 400 && /API key|API_KEY|billing|credit|quota|FAILED_PRECONDITION/i.test(t))) { last = 'key'; break; } // 키·결제 문제 → 다음 키
+      if (!r.ok) { last = 'http' + r.status; continue; }
+      try {
+        const j = JSON.parse(t);
+        const txt = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('') || '';
+        const out = JSON.parse(txt);
+        const items = (out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
+        return { ok: true, model, via: k.via, items, tok: (j.usageMetadata || {}).totalTokenCount || 0, tried };
+      } catch (_) { last = 'parse'; continue; }
+    }
+  }
+  return { error: last, tried };
+}
+
+async function aiRoute(req, env, path) {
+  const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } });
+  const text = await req.text();
+  const nl = text.indexOf('\n');
+  let meta;
+  try { meta = JSON.parse(nl < 0 ? text : text.slice(0, nl)); } catch (_) { return json({ error: 'bad' }, 400); }
+  const fam = String(meta.family || '');
+  if (!/^kq-[a-z0-9]{20,}$/.test(fam) || !aiFamOk(fam, env)) return json({ error: 'family' }, 403);
+  const max = Number(env.AI_DAILY_MAX) || 150;
+  if (path === '/ai/status') {
+    const u = await aiUse(fam);
+    return json({ on: !!(env.GEMINI_KEY || env.GEMINI_KEY_FREE), pro: !!env.GEMINI_KEY, free: !!env.GEMINI_KEY_FREE, max, used: Number(u.n) || 0 });
+  }
+  if (path !== '/ai/read') return json({ error: 'path' }, 404);
+  if (!env.GEMINI_KEY && !env.GEMINI_KEY_FREE) return json({ error: 'off' });
+  const img = nl < 0 ? '' : text.slice(nl + 1).replace(/^data:image\/\w+;base64,/, '').trim();
+  if (img.length < 1000) return json({ error: 'noimg' }, 400);
+  if (img.length > 6000000) return json({ error: 'big' }, 413);
+  const u = await aiUse(fam);
+  if ((Number(u.n) || 0) >= max) return json({ error: 'limit', max });
+  const r = await aiRead(meta, img, env);
+  await aiUse(fam, r.ok ? { n: 1, tok: r.tok || 0, [r.via]: 1 } : { n: 1, fail: 1 });
+  return json(r);
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
     if (req.method !== 'POST') return new Response('KidQuest push worker OK', { headers: CORS });
+    const path = new URL(req.url).pathname;
+    if (path.startsWith('/ai/')) return aiRoute(req, env, path);
     let b;
     try { b = await req.json(); } catch (_) { return new Response('bad json', { status: 400, headers: CORS }); }
     const fam = String(b.family || '');
