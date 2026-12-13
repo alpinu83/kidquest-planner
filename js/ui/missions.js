@@ -24,6 +24,16 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
   const [ansFor, setAnsFor] = useState(null); // { t, sheet } 답 입력 채점
   const [pickAfter, setPickAfter] = useState(null); // { t, wrong } 통과 후 틀렸던 문제 고르기
   const [fixFor, setFixFor] = useState(null);
+  const [sheets, setSheets] = useState({}); // 할일ID → 정답표 묶음 (없으면 null)
+  useEffect(() => {
+    if (editable) return;
+    let on = true;
+    for (const t of tasks) {
+      if (!OC.wantsCheck(kid, date, t) || (t.id in sheets)) continue;
+      OC.sheetFor(t).then((sh) => on && setSheets((s) => ({ ...s, [t.id]: sh || null }))).catch(() => on && setSheets((s) => ({ ...s, [t.id]: null })));
+    }
+    return () => { on = false; };
+  }, [date, tasks.map((t) => t.id + t.title).join('|')]);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!run) return;
@@ -66,9 +76,17 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
     // 수학 숙제: 정답표가 있으면 답 입력하고 채점 (아이 화면)
     if (!editable && OC.wantsCheck(kid, date, t)) {
       const c = OC.checkOf(kid, date, t.id);
-      if (!c || c.status === 'open') { openAnswer(t); return; }
+      if (!c || c.status === 'open') { toast('모두 맞아야 완료돼요. 먼저 채점해요', 'Memo'); openAnswer(t); return; }
     }
     afterToggle(M.toggleTask(kid.id, date, t));
+  }
+  // 채점 버튼: 2분 이상 공부한 뒤 답을 입력해서 채점
+  function submitAnswers(t) {
+    if (M.timerElapsed(M.timerOf(kid, date, t.id)) < M.MIN_STUDY_SEC) {
+      sfx('bad'); vibrate(30);
+      return toast('공부 타이머를 켜고 2분 이상 푼 다음 채점해요', 'Alarm clock', 3000);
+    }
+    if (sheets[t.id]) setAnsFor({ t, sheet: sheets[t.id] }); else openAnswer(t);
   }
   function openAnswer(t) {
     OC.sheetFor(t).then((sheet) => {
@@ -119,7 +137,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
           ${t.rec && t.rec.book && html`<button class="tm-rec" style="background:#EEF2FF;color:#3730A3" title="눌러서 기록 고치기" onClick=${() => setRecFor({ t, mode: 'edit' })}>📖 ${t.rec.book}${t.rec.total ? ` · ${t.rec.correct}/${t.rec.total} (${Math.round((t.rec.correct / t.rec.total) * 100)}%)` : ''}</button>`}
           ${!t.done && t.record === 'book' && html`<span>✏️ 책 제목·점수 기록 후 완료</span>`}
           ${(() => { const c = OC.checkOf(kid, date, t.id); if (!c) return ''; const n = Object.values(c.q || {}).filter((v) => v && v.st === 'ok').length;
-            if (c.status === 'open' && !t.done) return html`<button class="tm-rec" style="background:#FFF7ED;color:#9A3412" onClick=${() => toggle(t)}>✏️ 답 입력 중 · 맞음 ${n}</button>`;
+            if (c.status === 'open' && !t.done) return html`<span class="tm-rec" style="background:#FFF7ED;color:#9A3412">채점 중 · 맞음 ${n}</span>`;
             if (c.status === 'pass') return html`<span class="tm-rec" style="background:#F0FDF4;color:#15803D">✓ 답 채점 통과${c.wrong && c.wrong.length ? ` · 고친 문제 ${c.wrong.length}` : ''}</span>`;
             if (c.status === 'skip') return html`<span class="tm-rec" style="background:#FFFBEB;color:#9A6100">아빠 채점 기다림</span>`;
             if (c.status === 'fix') return html`<button class="tm-rec" style="background:#FFF1F2;color:#BE123C" onClick=${() => setFixFor({ ...c, date, taskId: t.id })}>✏️ 아빠가 표시: ${c.fix} 다시 풀기</button>`;
@@ -128,6 +146,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
           ${(() => { const sec = M.timerElapsed(M.timerOf(kid, date, t.id)) || t.studySec || 0; const running = run && run.date === date && run.id === t.id; return sec > 0 && !running ? html`<button class="tm-rec" title="눌러서 기록 지우기" onClick=${() => setResetFor({ t, sec })}><${Icon} name="timer" size=${13} />${M.fmtDur(sec)}</button>` : ''; })()}
         </div>
       </div>
+      ${!editable && !t.done && date <= todayKey(0) && sheets[t.id] && (() => { const c = OC.checkOf(kid, date, t.id); if (c && c.status !== 'open') return ''; return html`<button class="tmr" style="background:#4F46E5;color:#fff;border-color:transparent" aria-label="채점" onClick=${() => submitAnswers(t)}><${Icon} name="pencil" size=${16} /><span>${c ? '채점 이어서' : '채점'}</span></button>`; })()}
       ${M.isStudyTask(t) && !t.done && date <= todayKey(0) && !editable && (() => { const running = run && run.date === date && run.id === t.id; const sec = M.timerElapsed(M.timerOf(kid, date, t.id)); return html`<button class=${'tmr' + (running ? ' on' : '')} aria-label=${running ? '타이머 정지' : '타이머 시작'} onClick=${() => timerTap(t)}>${running ? html`<i class="dot"></i><b class="num">${M.fmtDur(sec, true)}</b><span>정지</span>` : html`<${Icon} name="timer" size=${17} /><span>${sec > 0 ? '이어서' : '시작'}</span>`}</button>`; })()}
       ${Number(t.talents) > 0 && html`<${Reward} n=${t.talents} />`}
       ${editable && !t.done && html`<button class="icon-btn sm" title="내일로 미루기" onClick=${() => { M.postponeTask(kid.id, date, t); toast('내일로 옮겼어요', 'Spiral calendar'); }}><${Icon} name="arrow-right" size=${16} /></button>`}

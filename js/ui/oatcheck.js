@@ -71,10 +71,10 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
           <span class="tiny bold" style=${`min-width:54px;text-align:right;color:${ui ? ui.c : 'var(--muted)'}`}>${ui ? (c.st === 'bad' ? `✗ 기회 ${left}` : c.st === 'ok' ? '✓ 맞음' : '아빠 확인') : ''}</span>`}
     </div>`;
   };
-  return html`<${Modal} title="답 입력하고 채점하기" icon="Memo" wide=${true} onClose=${onClose}>
+  return html`<${Modal} title="채점" icon="Memo" wide=${true} onClose=${onClose}>
     <div class="stack" style="gap:10px">
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
-      <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점하기</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 같은 문제를 3번 틀리면 아빠가 봐요.
+      <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 같은 문제를 3번 틀리면 아빠가 봐요.
         <div class="tiny muted" style="margin-top:4px">분수 3/4 · 대분수 2와 3/4 · ①은 1, ㉠은 ㄱ · 답이 여러 개면 쉼표(,) · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
       ${sheet.blocks.map((b) => html`<div key=${b.from} class="stack" style="gap:6px">
         <div class="row wrap" style="gap:8px;align-items:center"><b class="small">${b.label}</b>
@@ -91,7 +91,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
         <div class="row wrap" style="gap:8px;justify-content:flex-end">
           ${!graded && html`<button class="btn sm" style="margin-right:auto;opacity:.8" onClick=${() => { if (confirm('답을 입력하지 않고 완료할까요? 아빠가 채점해요.')) onSkip(); }}>답 입력 안 하고 완료 (아빠가 채점)</button>`}
           ${s.pass && !s.bad ? html`<button class="btn" disabled=${busy} onClick=${grade}>더 적은 답 채점</button><button class="btn primary lg" onClick=${finish}><${Icon} name="check" size=${20} />숙제 완료!</button>`
-            : html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />채점하기</button>`}
+            : html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />채점</button>`}
         </div>
       </div>
     </div>
