@@ -43,6 +43,7 @@ export function bookInfo(t) {
   return { book: gs ? `${series} ${gs}` : series, part: rest.join(' '), pages };
 }
 export const bookKey = (book) => String(book || '').trim().replace(/[.#$\[\]\/\s]+/g, '_');
+export const partKey = (part) => String(part || '').toLowerCase().replace(/[.#$\[\]\/\s]+/g, '');
 export const normNo = (no) => String(no || '').trim().replace(/번$/, '').replace(/^0+(?=\d)/, '').replace(/\s+/g, '');
 export const itemLabel = (it) => [it.book, it.page ? `${it.page}쪽` : '', it.no ? `${normNo(it.no)}번` : ''].filter(Boolean).join(' · ');
 
@@ -68,6 +69,8 @@ export function dueItems(kid, date = todayKey(0)) {
 }
 export const waitingSubmit = (kid, date = todayKey(0)) => dueItems(kid, date).filter((it) => !it.sub);
 export const waitingGrade = (kid) => itemsOf(kid).filter((it) => it.status !== 'done' && it.sub);
+// 부모 확인: 부모 채점 문제이거나, Aside가 애매해서 넘긴 풀이 (sub.hold = {by, at, why})
+export const forParent = (it) => !!(it && (it.parent || (it.sub && it.sub.hold)));
 export const upcoming = (kid, date = todayKey(0)) => itemsOf(kid).filter((it) => it.status !== 'done' && !it.sub && it.due && it.due > date);
 // 주말 수학 게이트: 다시 풀 오답을 다 제출해야 펫 간식·월드 열림
 export const oatGateLeft = (kid, date = todayKey(0)) => (oatOn(kid) || itemsOf(kid).length ? waitingSubmit(kid, date).length : 0);
@@ -154,7 +157,9 @@ export function answersFor(book) {
 export async function answerOf(it) {
   const a = await answersFor(it.book);
   if (!a || !it.page || !it.no) return null;
-  const pg = a[`p${it.page}`] || {};
+  // 블랙라벨처럼 Step·대단원평가마다 번호가 따로면 part별 표({step2: {p50: …}})를 먼저 봄
+  const sec = a[partKey(it.part)];
+  const pg = (sec && typeof sec === 'object' ? sec : a)[`p${it.page}`] || {};
   return pg[normNo(it.no)] ?? pg[it.no] ?? null;
 }
 
