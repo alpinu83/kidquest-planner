@@ -3,6 +3,7 @@ import { html, useState, useEffect, useRef, Icon, Emo, Modal, toast, celebrate, 
 import * as M from '../model.js';
 import * as db from '../store.js';
 import { CATEGORIES } from '../../data/missions.js';
+import { REWARDS } from '../../data/shop.js';
 import { E, uid, normalizeAnswer, speak, sfx, vibrate, compressImage, dayLabel, todayKey, addDays } from '../util.js';
 import * as SP from '../speech.js';
 import { SpeakTrainer } from './speak.js';
@@ -134,7 +135,7 @@ export function CreativeCards({ kid, date, small = false, onOpen }) {
           <h3 style=${small ? 'font-size:15px' : ''}>${m.title}</h3>
           ${!small && html`<p>${m.desc}</p>`}
         </div>
-        ${done ? html`<span class="badge good stamp" style=${small ? 'position:static;transform:none' : ''}><${Icon} name="check" size=${14} />완료${done.liked ? ' ❤' : ''}</span>` : html`<span style=${small ? '' : 'margin-top:auto'}><${Reward} n=${3} /></span>`}
+        ${done ? html`<span class="badge good stamp" style=${small ? 'position:static;transform:none' : ''}><${Icon} name="check" size=${14} />완료${done.liked ? ' ❤' : ''}</span>` : html`<span style=${small ? '' : 'margin-top:auto'}><${Reward} n=${REWARDS.creative} /></span>`}
       </button>`;
     })}
   </div>`;
@@ -163,7 +164,7 @@ export function MissionModal({ kid, date, mission, onClose }) {
 
   return html`<${Modal} title=${mission.title} icon=${cat.e} onClose=${onClose} wide=${mission.type === 'draw'}>
     <div class="stack">
-      <div class="row wrap"><span class="badge" style=${`background:${cat.color}1A;color:${cat.color}`}>${cat.name}</span><${Reward} n=${3} /></div>
+      <div class="row wrap"><span class="badge" style=${`background:${cat.color}1A;color:${cat.color}`}>${cat.name}</span><${Reward} n=${REWARDS.creative} /></div>
       <p style="font-size:16px;color:var(--text-2)">${mission.desc}</p>
       ${done ? html`<${DoneView} done=${done} />` : html`
         ${mission.type === 'draw' && html`<${DrawPad} busy=${busy} onSave=${async (dataUrl) => { const id = uid('img'); setBusy(true); try { await db.putMedia(id, dataUrl); finish({ media: id }); } catch (e) { setBusy(false); toast('저장하지 못했어요. 인터넷 연결을 확인하고 다시 해 보세요', 'Thinking face'); } }} />`}
