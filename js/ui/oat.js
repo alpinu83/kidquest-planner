@@ -90,7 +90,7 @@ async function cropData(src, b, maxW = 1400) {
   return c.toDataURL('image/jpeg', 0.8);
 }
 
-export function OatPicker({ kid, page, by, onClose }) {
+export function OatPicker({ kid, page, by, onClose, hint = null }) {
   const src = useMedia(page.id);
   const [box, setBox] = useState(null);
   const [pg, setPg] = useState(page.pages && page.pages.length === 1 ? String(page.pages[0]) : '');
@@ -123,6 +123,7 @@ export function OatPicker({ kid, page, by, onClose }) {
   return html`<${Modal} title="틀린 문제 고르기" icon="Memo" wide=${true} onClose=${onClose}>
     <div class="stack" style="gap:12px">
       <div class="small"><b>${page.book}${page.part ? ' · ' + page.part : ''}</b> <span class="muted">${md(page.date)} 숙제 · ${page.title}</span></div>
+      ${hint && hint.length > 0 && html`<div class="row wrap" style="gap:6px;align-items:center"><b class="small">넣을 문제</b>${hint.map((w) => { const did = saved.some((it) => O.normNo(it.no) === O.normNo(w.no)); return html`<button key=${w.key} class=${'btn sm' + (did ? '' : ' primary')} style="height:32px" disabled=${did} onClick=${() => setNo(String(w.no))}>${did ? '✓ ' : ''}${w.no}번${w.pages && page.pages && page.pages.length > 1 ? ` (${w.pages})` : ''}</button>`; })}</div>`}
       <div class="tip small"><${Emo} name="Thinking face" size=${20} /><div>채점이 끝난 교재를 보면서, 틀린 문제를 사진에서 <b>손가락으로 끌어 네모로</b> 감싸요. 문제 글과 그림이 다 들어가게 해 주세요.</div></div>
       ${src ? html`<${BoxImage} src=${src} box=${box} setBox=${setBox} />` : html`<${Pic} id=${null} />`}
       <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
@@ -184,7 +185,7 @@ export function OatRetry({ kid, item, onClose }) {
   return html`<${Modal} title="오답 다시 풀기" icon="Memo" wide=${true} onClose=${onClose}>
     <div class="stack" style="gap:10px">
       <div class="small"><b>${O.itemLabel(it)}</b>${it.last && it.last.ok === false ? html` <span class="badge bad">지난번에 다시 틀렸어요</span>` : ''}</div>
-      <${Pic} id=${it.media} alt="문제" style="max-height:38vh;object-fit:contain" />
+      ${it.media ? html`<${Pic} id=${it.media} alt="문제" style="max-height:38vh;object-fit:contain" />` : html`<div class="tip"><${Emo} name="Open book" size=${22} /><div>문제 사진이 없어요. 책 <b>${O.itemLabel(it)}</b>을 펴서 다시 풀어요.</div></div>`}
       ${it.sub ? html`${O.forParent(it) ? html`<div class="tip"><${Emo} name="Eyes" size=${22} /><div><b>부모 확인</b> · 아빠·엄마가 직접 보고 채점해 줄 거예요.</div></div>` : html`<div class="tip"><${Emo} name="Hourglass done" size=${22} /><div>제출했어요. 채점을 기다리는 중이에요.</div></div>`}<${Pic} id=${it.sub.media} alt="내 풀이" />`
         : html`<div class="tiny muted">아래 칸에 풀이와 답을 써요. 공책에 풀었다면 마지막 답만 써도 돼요.</div>
           <${DrawPad} busy=${busy} ratio=${0.55} minInk=${8} submitLabel="풀이 제출하기" inkMsg="풀이나 답을 써 주세요!" onSave=${submit} />`}

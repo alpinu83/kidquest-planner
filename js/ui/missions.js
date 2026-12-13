@@ -9,6 +9,8 @@ import * as SP from '../speech.js';
 import { SpeakTrainer } from './speak.js';
 import * as OAT from '../oat.js';
 import { OatCapture } from './oat.js';
+import * as OC from '../oatcheck.js';
+import { OatAnswer, OatPickAfter, OatFixModal } from './oatcheck.js';
 
 export function TaskList({ kid, date, editable = false, compact = false, allowKidAdd = false }) {
   // 지난 날짜를 열어도 반복 할 일(구몬·QT 등)이 보이게 (부모님이 나중에 체크할 수 있도록)
@@ -19,6 +21,9 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
   const [resetFor, setResetFor] = useState(null);
   const [recFor, setRecFor] = useState(null);
   const [capFor, setCapFor] = useState(null);
+  const [ansFor, setAnsFor] = useState(null); // { t, sheet } 답 입력 채점
+  const [pickAfter, setPickAfter] = useState(null); // { t, wrong } 통과 후 틀렸던 문제 고르기
+  const [fixFor, setFixFor] = useState(null);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!run) return;
@@ -58,7 +63,31 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
       return toast(sec > 0 ? `공부 시간이 ${M.fmtDur(sec)}이에요. 2분 이상 공부한 다음 체크할 수 있어요` : '공부 타이머를 켜고 공부한 다음 체크할 수 있어요', 'Alarm clock', 3000);
     }
     if (!t.done && t.record) { setRecFor({ t, mode: 'new' }); return; }
+    // 수학 숙제: 정답표가 있으면 답 입력하고 채점 (아이 화면)
+    if (!editable && OC.wantsCheck(kid, date, t)) {
+      const c = OC.checkOf(kid, date, t.id);
+      if (!c || c.status === 'open') { openAnswer(t); return; }
+    }
     afterToggle(M.toggleTask(kid.id, date, t));
+  }
+  function openAnswer(t) {
+    OC.sheetFor(t).then((sheet) => {
+      if (sheet) setAnsFor({ t, sheet });
+      else afterToggle(M.toggleTask(kid.id, date, t)); // 정답표 없는 숙제는 예전처럼 완료
+    }).catch(() => afterToggle(M.toggleTask(kid.id, date, t)));
+  }
+  function answerPassed(t, r) {
+    setAnsFor(null);
+    afterToggle(M.toggleTask(kid.id, date, t, { chk: 'pass' }));
+    if (r.wrong.length) {
+      if (r.hasPhoto) setTimeout(() => setPickAfter({ t, wrong: r.wrong }), 600);
+      else setTimeout(() => toast(`처음 틀렸던 ${r.wrong.length}문제는 주말 오답노트에 들어가요`, 'Memo', 3200), 1200);
+    }
+  }
+  function answerSkipped(t) {
+    setAnsFor(null);
+    OC.skipCheck(kid.id, date, t);
+    afterToggle(M.toggleTask(kid.id, date, t, { chk: 'skip' }));
   }
   function afterToggle(r) {
     if (r.blocked) return toast(r.msg, 'Thinking face');
@@ -89,6 +118,13 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
           ${t.source === 'workbook' && html`<span>자동 배정</span>`}
           ${t.rec && t.rec.book && html`<button class="tm-rec" style="background:#EEF2FF;color:#3730A3" title="눌러서 기록 고치기" onClick=${() => setRecFor({ t, mode: 'edit' })}>📖 ${t.rec.book}${t.rec.total ? ` · ${t.rec.correct}/${t.rec.total} (${Math.round((t.rec.correct / t.rec.total) * 100)}%)` : ''}</button>`}
           ${!t.done && t.record === 'book' && html`<span>✏️ 책 제목·점수 기록 후 완료</span>`}
+          ${(() => { const c = OC.checkOf(kid, date, t.id); if (!c) return ''; const n = Object.values(c.q || {}).filter((v) => v && v.st === 'ok').length;
+            if (c.status === 'open' && !t.done) return html`<button class="tm-rec" style="background:#FFF7ED;color:#9A3412" onClick=${() => toggle(t)}>✏️ 답 입력 중 · 맞음 ${n}</button>`;
+            if (c.status === 'pass') return html`<span class="tm-rec" style="background:#F0FDF4;color:#15803D">✓ 답 채점 통과${c.wrong && c.wrong.length ? ` · 고친 문제 ${c.wrong.length}` : ''}</span>`;
+            if (c.status === 'skip') return html`<span class="tm-rec" style="background:#FFFBEB;color:#9A6100">아빠 채점 기다림</span>`;
+            if (c.status === 'fix') return html`<button class="tm-rec" style="background:#FFF1F2;color:#BE123C" onClick=${() => setFixFor({ ...c, date, taskId: t.id })}>✏️ 아빠가 표시: ${c.fix} 다시 풀기</button>`;
+            if (c.status === 'redo') return html`<span class="tm-rec" style="background:#EEF2FF;color:#3730A3">아빠 확인 기다림</span>`;
+            return ''; })()}
           ${(() => { const sec = M.timerElapsed(M.timerOf(kid, date, t.id)) || t.studySec || 0; const running = run && run.date === date && run.id === t.id; return sec > 0 && !running ? html`<button class="tm-rec" title="눌러서 기록 지우기" onClick=${() => setResetFor({ t, sec })}><${Icon} name="timer" size=${13} />${M.fmtDur(sec)}</button>` : ''; })()}
         </div>
       </div>
@@ -102,6 +138,9 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
       <button class="btn" onClick=${addOwn}><${Icon} name="plus" size=${18} />추가</button>
     </div>`}
     ${!compact && tasks.length > 0 && html`<div class="small muted" style="margin-top:10px">${doneN}/${tasks.length} 완료 · 모두 끝내면 보너스 +3 달란트</div>`}
+    ${ansFor && html`<${OatAnswer} kid=${kid} date=${date} task=${ansFor.t} sheet=${ansFor.sheet} onClose=${() => setAnsFor(null)} onPass=${(r) => answerPassed(ansFor.t, r)} onSkip=${() => answerSkipped(ansFor.t)} />`}
+    ${pickAfter && html`<${OatPickAfter} kid=${kid} date=${date} task=${pickAfter.t} wrong=${pickAfter.wrong} onClose=${() => setPickAfter(null)} />`}
+    ${fixFor && html`<${OatFixModal} kid=${kid} c=${fixFor} onClose=${() => setFixFor(null)} />`}
     ${capFor && html`<${OatCapture} kid=${kid} date=${date} task=${capFor} onClose=${() => setCapFor(null)} onDone=${() => { const t = capFor; setCapFor(null); startNow(t); }} />`}
     ${recFor && html`<${BookRecordModal} task=${recFor.t} mode=${recFor.mode} onClose=${() => setRecFor(null)} onSave=${(rec) => { if (recFor.mode === 'edit') { M.saveRecord(kid.id, date, recFor.t.id, rec); toast('기록을 고쳤어요', 'Memo'); } else { afterToggle(M.toggleTask(kid.id, date, recFor.t, { rec })); } setRecFor(null); }} />`}
     ${resetFor && html`<${Modal} title="공부 기록 초기화" icon="Alarm clock" onClose=${() => setResetFor(null)}>

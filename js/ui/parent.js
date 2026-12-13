@@ -18,6 +18,8 @@ import * as I from '../ile.js';
 import { worldLimitMin, worldUsage } from './world.js';
 import { ROLL_DEFAULT_DAYS } from '../rollover.js';
 import { OatAdmin, oatParentBadge } from './oat.js';
+import { OatCheckAdmin } from './oatcheck.js';
+import { parentBadge as checkBadge } from '../oatcheck.js';
 
 const SECTIONS = [
   { id: 'overview', label: '대시보드', short: '대시', icon: 'layout-dashboard' },
@@ -51,7 +53,7 @@ export function ParentApp({ sec = 'overview', setSec, onExit }) {
     if (!dev || isParentId(dev)) setMe(id); else sessionStorage.setItem('kq2_parent_me', id);
     setMeState(id);
   };
-  const oatN = oatParentBadge(kids);
+  const oatN = oatParentBadge(kids) + checkBadge(kids);
   const navBadge = (id) => id === 'talk' && unread > 0 ? html`<span class="badge bad">${unread}</span>` : id === 'oat' && oatN > 0 ? html`<span class="badge warn">${oatN}</span>` : null;
 
   return html`<div class="shell" style="--accent:#4F46E5;--accent-soft:#EEF2FF;--accent-ink:#3730A3">
@@ -71,7 +73,7 @@ export function ParentApp({ sec = 'overview', setSec, onExit }) {
         ${sec === 'overview' && html`<${Overview} kids=${kids} go=${(s, id) => { setKidId(id); setSec(s); }} />`}
         ${sec === 'talk' && (me ? html`<${TalkView} me=${me} />` : html`<${WhoAmIParent} onPick=${pickMe} />`)}
         ${sec === 'homework' && kid && html`<${HomeworkAdmin} kid=${kid} />`}
-        ${sec === 'oat' && kid && html`<${OatAdmin} kid=${kid} />`}
+        ${sec === 'oat' && kid && html`<div class="stack"><${OatCheckAdmin} kid=${kid} /><${OatAdmin} kid=${kid} /></div>`}
         ${sec === 'report' && kid && html`<${ReportAdmin} kid=${kid} />`}
         ${sec === 'talents' && kid && html`<${TalentAdmin} kid=${kid} />`}
         ${sec === 'schedule' && kid && html`<${ScheduleAdmin} kid=${kid} />`}

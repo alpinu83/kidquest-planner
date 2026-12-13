@@ -7,6 +7,7 @@ import { TalkView, Avatar } from './talk.js';
 import { PetWorld, worldUsage } from './world.js';
 import { KidPinSetModal } from './kidlock.js';
 import { OatCard } from './oat.js';
+import { OatFixStrip } from './oatcheck.js';
 import * as M from '../model.js';
 import { unreadCount } from '../members.js';
 import { FOODS, REWARDS } from '../../data/shop.js';
@@ -163,7 +164,7 @@ function Home({ kid, pet, setTab }) {
       <${WeatherCard} compact=${true} />
       <${Seg} items=${panels} value=${panel} onChange=${setPanel} cls="block" />
       <div class="panel">
-        ${panel === 'tasks' && html`<div class="stack" style="gap:10px;height:100%">${tasksCard}<${OatCard} kid=${kid} />${vocabCard}</div>`}
+        ${panel === 'tasks' && html`<div class="stack" style="gap:10px;height:100%">${tasksCard}<${OatFixStrip} kid=${kid} /><${OatCard} kid=${kid} />${vocabCard}</div>`}
         ${panel === 'creative' && creativeCard}
         ${panel === 'day' && scheduleCard}
       </div>
@@ -173,6 +174,7 @@ function Home({ kid, pet, setTab }) {
 
   return html`<div class="home fit fade-in">
     ${hero}
+    <${OatFixStrip} kid=${kid} />
     <${OatCard} kid=${kid} />
     <div class="home-grid">
       ${tasksCard}
