@@ -420,7 +420,12 @@ async function aiRead(meta, img, env) {
         const out = JSON.parse(txt);
         const items = (out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
         return { ok: true, model, via: k.via, items, tok: (j.usageMetadata || {}).totalTokenCount || 0, tried };
-      } catch (_) { last = 'parse'; continue; }
+      } catch (_) {
+        // 응답은 왔는데 답 목록이 없음 (안전 차단·잘림 등) → 이유를 남김
+        let why = '';
+        try { const j = JSON.parse(t); why = ((j.promptFeedback || {}).blockReason || '') + '/' + ((((j.candidates || [])[0]) || {}).finishReason || ''); } catch (_) { why = 'nojson'; }
+        last = 'parse'; tried.push(k.via + ':' + model + ':parse:' + why); continue;
+      }
     }
   }
   return { error: last, tried };
@@ -448,6 +453,12 @@ async function aiRoute(req, env, path) {
   if ((Number(u.n) || 0) >= max) return json({ error: 'limit', max });
   const r = await aiRead(meta, img, env);
   await aiUse(fam, r.ok ? { n: 1, tok: r.tok || 0, [r.via]: 1 } : { n: 1, fail: 1 });
+  if (!r.ok) {
+    // 실패 원인 기록 (키 값 없음) → 아빠·Aside가 나중에 확인
+    const info = { at: Date.now(), error: r.error, tried: (r.tried || []).slice(0, 12), items: (meta.items || []).length, img: img.length };
+    console.log('ai-fail ' + JSON.stringify(info));
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/last', info); } catch (_) {}
+  }
   return json(r);
 }
 
