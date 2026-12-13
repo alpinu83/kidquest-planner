@@ -393,23 +393,44 @@ async function aiUse(fam, add) {
 
 async function aiRead(meta, img, env) {
   const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'cells', 'sure'] } } }, required: ['items'] };
-  const head = JSON.stringify({
-    contents: [{ role: 'user', parts: [{ text: aiPrompt(meta) }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }] }],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema }
-  }).split('@@IMG@@');
-  const body = head[0] + img + head[1];
+  // 생각(thinking)을 짧게 해서 빨리 답하게 함 (안 받는 모델이면 그 모델만 설정 없이 다시)
+  const mk = (think) => {
+    const gc = { temperature: 0, responseMimeType: 'application/json', responseSchema: schema };
+    if (think) gc.thinkingConfig = { thinkingLevel: think };
+    const h = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: aiPrompt(meta) }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }] }], generationConfig: gc }).split('@@IMG@@');
+    return h[0] + img + h[1];
+  };
+  const think = env.AI_THINK === 'off' ? '' : (env.AI_THINK || 'low');
+  const bodyFast = mk(think), bodyPlain = think ? mk('') : bodyFast;
+  // 앱은 100초까지 기다림 → 워커는 80초 안에 끝냄. 한 번 부르기는 최대 45초, 넘으면 다음 모델
+  const t0 = Date.now(), BUDGET = 80000;
   // 1순위: 구독(Pro 크레딧) 키 · 2순위: 무료 키 (구독 키가 한도·크레딧 소진·오류일 때)
   const keys = [{ via: 'pro', key: env.GEMINI_KEY, models: aiModels(env) }, { via: 'free', key: env.GEMINI_KEY_FREE, models: aiFreeModels(env) }].filter((k) => k.key);
   let last = 'off';
   const tried = []; // 어느 키·모델이 왜 안 됐는지 (키 값은 안 남김)
   for (const k of keys) {
     for (const model of k.models) {
-      let r;
+      let r, t = '', plain = false;
+      const left = BUDGET - (Date.now() - t0);
+      if (left < 8000) { tried.push(k.via + ':' + model + ':skip-time'); last = 'slow'; break; }
+      const call = async (body) => {
+        const ctl = new AbortController();
+        const tm = setTimeout(() => ctl.abort(), Math.min(45000, left));
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k.key }, body, signal: ctl.signal });
+          return { res, txt: await res.text() };
+        } finally { clearTimeout(tm); }
+      };
       try {
-        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k.key }, body });
-      } catch (_) { last = 'net'; tried.push(k.via + ':' + model + ':net'); continue; }
+        let c = await call(bodyFast);
+        if (think && c.res.status === 400 && /thinking/i.test(c.txt)) { plain = true; c = await call(bodyPlain); }
+        r = c.res; t = c.txt;
+      } catch (e) {
+        const slow = e && e.name === 'AbortError';
+        last = slow ? 'slow' : 'net'; tried.push(k.via + ':' + model + ':' + (slow ? 'timeout' : 'net') + ':' + Math.round((Date.now() - t0) / 1000) + 's'); continue;
+      }
+      if (plain) tried.push(k.via + ':' + model + ':nothink');
       if (r.status === 404) { last = 'model'; tried.push(k.via + ':' + model + ':404'); continue; }
-      const t = await r.text();
       if (!r.ok) tried.push(k.via + ':' + model + ':' + r.status + ':' + ((/"status":\s*"([A-Z_]+)"/.exec(t) || [])[1] || '') + ':' + ((/"message":\s*"([^"]{0,120})/.exec(t) || [])[1] || ''));
       if (r.status === 429) { last = 'busy'; continue; } // 이 모델 한도 → 다음 모델, 다 막히면 다음 키
       if (r.status === 401 || r.status === 402 || r.status === 403 || (r.status === 400 && /API key|API_KEY|billing|credit|quota|FAILED_PRECONDITION/i.test(t))) { last = 'key'; break; } // 키·결제 문제 → 다음 키
@@ -419,7 +440,7 @@ async function aiRead(meta, img, env) {
         const txt = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('') || '';
         const out = JSON.parse(txt);
         const items = (out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
-        return { ok: true, model, via: k.via, items, tok: (j.usageMetadata || {}).totalTokenCount || 0, tried };
+        return { ok: true, model, via: k.via, items, tok: (j.usageMetadata || {}).totalTokenCount || 0, tried, sec: Math.round((Date.now() - t0) / 1000) };
       } catch (_) {
         // 응답은 왔는데 답 목록이 없음 (안전 차단·잘림 등) → 이유를 남김
         let why = '';
@@ -451,8 +472,11 @@ async function aiRoute(req, env, path) {
   if (img.length > 6000000) return json({ error: 'big' }, 413);
   const u = await aiUse(fam);
   if ((Number(u.n) || 0) >= max) return json({ error: 'limit', max });
+  // 받았다는 표시 (요청이 워커까지 왔는지 확인용)
+  try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/pending', { at: Date.now(), items: (meta.items || []).length, img: img.length }); } catch (_) {}
   const r = await aiRead(meta, img, env);
   await aiUse(fam, r.ok ? { n: 1, tok: r.tok || 0, [r.via]: 1 } : { n: 1, fail: 1 });
+  try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/done', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, via: r.via || '', model: r.model || '', error: r.error || '', tried: (r.tried || []).slice(0, 12) }); } catch (_) {}
   if (!r.ok) {
     // 실패 원인 기록 (키 값 없음) → 아빠·Aside가 나중에 확인
     const info = { at: Date.now(), error: r.error, tried: (r.tried || []).slice(0, 12), items: (meta.items || []).length, img: img.length };
