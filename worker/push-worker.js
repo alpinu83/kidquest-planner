@@ -476,7 +476,9 @@ async function aiRoute(req, env, path) {
   try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/pending', { at: Date.now(), items: (meta.items || []).length, img: img.length }); } catch (_) {}
   const r = await aiRead(meta, img, env);
   await aiUse(fam, r.ok ? { n: 1, tok: r.tok || 0, [r.via]: 1 } : { n: 1, fail: 1 });
-  try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/done', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, via: r.via || '', model: r.model || '', error: r.error || '', tried: (r.tried || []).slice(0, 12) }); } catch (_) {}
+  try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/done', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, via: r.via || '', model: r.model || '', error: r.error || '', tried: (r.tried || []).slice(0, 12), out: (r.items || []).slice(0, 60).map((x) => x.key + '=' + x.cells.join('|') + (x.sure ? '' : '?')) }); } catch (_) {}
+  // 마지막 사진 1장만 보관 (덮어씁니다) → 잘못 읽었을 때 아빠·Aside가 같은 사진으로 다시 확인
+  try { await putJson('media/' + fam + '/ai_last', 'data:image/jpeg;base64,' + img); } catch (_) {}
   if (!r.ok) {
     // 실패 원인 기록 (키 값 없음) → 아빠·Aside가 나중에 확인
     const info = { at: Date.now(), error: r.error, tried: (r.tried || []).slice(0, 12), items: (meta.items || []).length, img: img.length };
