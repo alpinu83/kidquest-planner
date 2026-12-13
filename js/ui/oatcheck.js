@@ -143,6 +143,14 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   };
   const partInputs = (it, i, p, done) => html`<div class="stack" style="gap:2px;width:100%;min-width:0">${p.head ? html`<span class="tiny muted">${p.head}</span>` : ''}
       <div class="row wrap" style="gap:6px;align-items:center">${p.cells.map((m, c) => html`<div key=${c} class="row" style=${`gap:3px;align-items:center;${m.kind === 'text' ? (p.cells.length > 1 ? 'flex:1 1 90px;min-width:80px;max-width:210px' : 'flex:1 1 156px') : 'flex:none'}`}>${m.lab ? html`<span class="tiny bold" style="white-space:nowrap">${m.lab}${m.sep === '=' ? ' =' : ''}</span>` : ''}${cellBox(it, i, c, m, done)}</div>`)}</div></div>`;
+  // 문제 번호표에서 누르면 그 문제로 이동
+  function jump(it) {
+    const el = box.current && box.current.querySelector(`[data-q="${it.key}"]`);
+    if (!el) return;
+    try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+    const f = [...el.querySelectorAll('input[data-k]:not(:disabled)')].find((x) => !x.value.trim());
+    if (f) setTimeout(() => pickField(f), 250);
+  }
   // ✗: 틀린 답 지우고 그 문제 칸 열기 → 첫 칸으로
   function reset(it) {
     sfx('tap');
@@ -164,7 +172,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   };
   const row = (it) => {
     const { ui, done, tag } = stOf(it);
-    return html`<div key=${it.key} style=${`display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid ${ui ? ui.c + '33' : 'var(--line)'};background:${ui ? ui.bg : '#fff'}` + (wideOf([it]) > 6 ? ';grid-column:1/-1' : wideOf([it]) > 3.5 ? ';grid-column:span 2' : '')}>
+    return html`<div key=${it.key} data-q=${it.key} style=${`display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid ${ui ? ui.c + '33' : 'var(--line)'};background:${ui ? ui.bg : '#fff'}` + (wideOf([it]) > 6 ? ';grid-column:1/-1' : wideOf([it]) > 3.5 ? ';grid-column:span 2' : '')}>
       <b class="small" style="min-width:34px">${it.no}번</b>
       ${it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>`
         : html`<div class="grow row wrap" style="gap:4px;min-width:0">${it.parts.map((p, i) => p.hold ? html`<span key=${i} class="tiny muted">${p.lab} 아빠</span>`
@@ -178,7 +186,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const wideOf = (its) => its.reduce((n, it) => Math.max(n, ...it.parts.map((p) => (p.cells ? p.cells.reduce((w, m) => w + (WT[m.kind] || 2), 0) : 1))), 1);
   const groupCard = (its) => html`<div key=${its[0].key} style=${'display:flex;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid var(--line);background:#fff' + (wideOf(its) > 6 ? ';grid-column:1/-1' : wideOf(its) > 3.5 ? ';grid-column:span 2' : '')}>
       <b class="small" style="min-width:34px;padding-top:9px">${its[0].no}번</b>
-      <div class="grow stack" style="gap:3px;min-width:0">${its.map((it) => { const { ui, done, tag } = stOf(it); return html`<div key=${it.key} class="row" style=${`gap:4px;align-items:center;padding:2px 4px;border-radius:8px;background:${ui ? ui.bg : 'transparent'}`}>
+      <div class="grow stack" style="gap:3px;min-width:0">${its.map((it) => { const { ui, done, tag } = stOf(it); return html`<div key=${it.key} data-q=${it.key} class="row" style=${`gap:4px;align-items:center;padding:2px 4px;border-radius:8px;background:${ui ? ui.bg : 'transparent'}`}>
         <span class="tiny bold" style="min-width:22px">${it.sub}</span>
         ${it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>` : html`<div class="grow" style="min-width:0">${partInputs(it, 0, it.parts[0], done)}</div>${tag}`}
       </div>`; })}</div>
@@ -189,6 +197,10 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
         <div class="tiny muted" style="margin-top:4px">칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
+      <div class="row wrap" style="gap:4px;align-items:center;position:sticky;top:-24px;z-index:3;background:#fff;padding:6px 0;border-bottom:1px solid var(--line)">
+        <span class="tiny muted">오늘 문제 ${sheet.blocks.reduce((n, b) => n + shown(b).length, 0)}칸 · 눌러서 이동</span>
+        ${sheet.blocks.flatMap((b) => shown(b)).map((it) => { const c = q[it.key] || {}; const ui = ST_UI[c.st]; const has = (inp[it.key] || []).some(filled); return html`<button key=${it.key} class="btn sm" style=${`height:30px;padding:0 8px;font-weight:700;color:${ui ? ui.c : it.hold ? '#9A6100' : '#334155'};background:${ui ? ui.bg : it.hold ? '#FFFBEB' : has ? '#EEF2FF' : '#fff'};border-color:${ui ? ui.c + '55' : 'var(--line)'}`} onClick=${() => jump(it)}>${it.no}${it.sub || ''}${c.st === 'ok' ? ' ✓' : c.st === 'bad' ? ' ✗' : it.hold ? ' 아빠' : ''}</button>`; })}
+      </div>
       ${sheet.blocks.map((b) => html`<div key=${b.from} class="stack" style="gap:6px">
         <div class="row wrap" style="gap:8px;align-items:center"><b class="small">${b.label}</b>
           ${b.wide && html`<span class="tiny muted">오늘 푼 번호:</span>

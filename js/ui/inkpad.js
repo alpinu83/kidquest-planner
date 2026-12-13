@@ -7,7 +7,7 @@ const WAIT_MS = 750; // 손을 떼고 이만큼 쉬면 인식
 
 // 숫자 모드에서 자주 헷갈리는 글자 바로잡기
 const FIX = { l: '1', I: '1', '|': '1', i: '1', ']': '1', '[': '1', '!': '1', O: '0', o: '0', D: '0', Q: '0', Z: '2', z: '2', S: '5', s: '5', b: '6', G: '6', g: '9', q: '9', B: '8', T: '7', '÷': '/', '\\': '/', '·': '.', '，': ',' };
-const NUM_OK = /^[0-9\s\/.,()+\-<>=×]+$/;
+const NUM_OK = /^[0-9\s\/.,()+\-<>=×√²³π°∠≤≥:]+$/;
 
 // 비스듬한 직선 한 획이 있으면 분수 빗금(/)으로 봄 (1과 헷갈리지 않게)
 function hasSlash(strokes) {
@@ -23,7 +23,8 @@ function hasSlash(strokes) {
   });
 }
 function pickNum(cands) {
-  for (const c of cands) { const t = [...String(c)].map((ch) => FIX[ch] ?? ch).join('').trim(); if (t && NUM_OK.test(t)) return t; }
+  // 5^2 → 5², sqrt → √ (손글씨 인식이 이렇게 돌려줄 때)
+  for (const c of cands) { const t = [...String(c).replace(/\^\s*2/g, '²').replace(/\^\s*3/g, '³').replace(/sqrt|√‾/gi, '√')].map((ch) => FIX[ch] ?? ch).join('').trim(); if (t && NUM_OK.test(t)) return t; }
   return '';
 }
 
