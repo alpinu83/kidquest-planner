@@ -1,0 +1,45 @@
+name: Deploy Cloudflare Worker (kidquest-push)
+
+# worker/push-worker.js 또는 worker/wrangler.toml이 main에 반영될 때 자동 배포
+# 필요한 GitHub Secrets (Settings → Secrets and variables → Actions):
+#   - CLOUDFLARE_API_TOKEN  (Cloudflare Workers Scripts Edit 권한 토큰)
+#   - CLOUDFLARE_ACCOUNT_ID (Cloudflare 대시보드 우측의 Account ID)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-kidquest-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Cloudflare secrets
+        id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACC: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$ACC" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN 또는 CLOUDFLARE_ACCOUNT_ID Secret이 아직 등록되지 않아 배포를 건너뛰었습니다."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy kidquest-push to Cloudflare Workers
+        if: steps.check.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: deploy --keep-vars
