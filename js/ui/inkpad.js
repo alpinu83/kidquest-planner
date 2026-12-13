@@ -22,9 +22,12 @@ function hasSlash(strokes) {
     return far / len < 0.12;
   });
 }
-function pickNum(cands) {
+// 문자식 칸(x, y, a, ∠A…)은 영어 글자도 받음. 이때 l·O·S 같은 글자는 숫자로 안 바꿈
+const AL_OK = /^[0-9a-zA-Z\s\/.,()+\-<>=√²³π°∠≤≥≠∥⊥:^|]+$/;
+const FIX_AL = { '×': 'x', '÷': '/', '\\': '/', '·': '.', '，': ',', '!': '1', ']': '1', '[': '1' };
+function pickNum(cands, al = false) {
   // 5^2 → 5², sqrt → √ (손글씨 인식이 이렇게 돌려줄 때)
-  for (const c of cands) { const t = [...String(c).replace(/\^\s*2/g, '²').replace(/\^\s*3/g, '³').replace(/sqrt|√‾/gi, '√')].map((ch) => FIX[ch] ?? ch).join('').trim(); if (t && NUM_OK.test(t)) return t; }
+  for (const c of cands) { const t = [...String(c).replace(/\^\s*2/g, '²').replace(/\^\s*3/g, '³').replace(/sqrt|√‾/gi, '√')].map((ch) => (al ? FIX_AL : FIX)[ch] ?? ch).join('').trim(); if (t && (al ? AL_OK : NUM_OK).test(t)) return t; }
   return '';
 }
 
@@ -32,7 +35,7 @@ function pickNum(cands) {
 const SUP = { 2: '²', 3: '³' };
 export function supFix(text, strokes) {
   const t = String(text || '');
-  if (!/^\d{2,}$/.test(t) || !SUP[t[t.length - 1]]) return t;
+  if (!/^[0-9a-zA-Z]+\d$/.test(t) || !SUP[t[t.length - 1]]) return t;
   const bx = strokes.filter((s) => s.length).map((s) => { const xs = s.map((p) => p[0]), ys = s.map((p) => p[1]); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; }).sort((a, b) => a.x0 - b.x0);
   const g = [];
   for (const b of bx) { const l = g[g.length - 1]; if (l && b.x0 < l.x1 - 2) { l.x1 = Math.max(l.x1, b.x1); l.y0 = Math.min(l.y0, b.y0); l.y1 = Math.max(l.y1, b.y1); } else g.push({ ...b }); }
@@ -58,7 +61,7 @@ async function recognize(strokes, w, h, lang) {
 
 // onText(text, replaceLen): 인식한 글자를 칸에 넣기 (replaceLen > 0이면 방금 넣은 글자를 바꿈)
 // onKey(k): 'back' | 'space' | 'comma' | 'next' | 'clear'
-export function InkPad({ onText, onKey, height = 150, autoKo = false, k = '' }) {
+export function InkPad({ onText, onKey, height = 150, autoKo = false, al = false, k = '' }) {
   const cv = useRef(null);
   const strokes = useRef([]);
   const cur = useRef(null);
@@ -106,7 +109,7 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, k = '' }) 
     setBusy(true);
     try {
       const cands = await recognize(sk, r.width, r.height, ko ? 'ko' : 'en');
-      let list = ko ? cands.map((x) => String(x).trim()).filter(Boolean) : [...new Set(cands.map((x) => pickNum([x])).filter(Boolean))];
+      let list = ko ? cands.map((x) => String(x).trim()).filter(Boolean) : [...new Set(cands.map((x) => pickNum([x], al)).filter(Boolean))];
       if (!ko) list = [...new Set(list.map((x) => supFix(x, sk)))];
       if (!ko && hasSlash(sk)) { const w = list.filter((x) => x.includes('/')); if (w.length) list = [...w, ...list.filter((x) => !x.includes('/'))]; }
       if (!list.length) { setAlts([]); onKey && onKey('miss'); }
@@ -121,7 +124,7 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, k = '' }) 
     <div style="position:relative">
       <canvas ref=${cv} style=${`display:block;width:100%;height:${height}px;border:2px dashed #93C5FD;border-radius:14px;background:#F8FAFC;touch-action:none;cursor:crosshair`}
         onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onPointerLeave=${(e) => cur.current && up(e)}></canvas>
-      <div class="tiny muted" style="position:absolute;left:12px;top:8px;pointer-events:none">${busy ? '알아보는 중…' : ko ? '여기에 한글을 써요' : '여기에 숫자를 써요 · 파란 테두리 칸에 들어가요'}</div>
+      <div class="tiny muted" style="position:absolute;left:12px;top:8px;pointer-events:none">${busy ? '알아보는 중…' : ko ? '여기에 한글을 써요' : al ? '여기에 숫자·문자(x, y, a…)를 써요 · 파란 테두리 칸에 들어가요' : '여기에 숫자를 써요 · 파란 테두리 칸에 들어가요'}</div>
     </div>
     ${alts.length ? html`<div class="row wrap" style="gap:4px;align-items:center"><span class="tiny muted">이 글자였나요?</span>${alts.map((a) => html`<button key=${a} class="btn sm" style="height:30px;padding:0 10px" onPointerDown=${(e) => e.preventDefault()} onClick=${() => pickAlt(a)}>${a}</button>`)}</div>` : ''}
     <div class="row wrap" style="gap:4px">

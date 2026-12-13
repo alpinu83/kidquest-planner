@@ -5,6 +5,7 @@ import * as O from '../oat.js';
 import { sfx, vibrate } from '../util.js';
 import { OatPicker } from './oat.js';
 import { InkPad } from './inkpad.js';
+import * as AI from '../airead.js';
 import { composeCell, splitCell } from '../answer.js';
 
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
@@ -14,6 +15,11 @@ const ST_UI = {
   bad: { c: '#BE123C', bg: '#FFF1F2', t: '다시' },
   lock: { c: '#9A6100', bg: '#FFFBEB', t: '아빠 확인' },
   chk: { c: '#9A6100', bg: '#FFFBEB', t: '아빠 확인' }
+};
+// 사진에서 읽은 칸 표시 (채점 전)
+const AI_UI = {
+  read: { c: '#B45309', bg: '#FFFBEB', t: '📷 읽음 · 책과 같은지 봐요' },
+  miss: { c: '#9F1239', bg: '#FFF7ED', t: '📷 잘 안 보여요 · 직접 적어요' }
 };
 
 // ---------- 아이: 답 입력하고 채점 ----------
@@ -28,6 +34,13 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const box = useRef(null);
   const [fk, setFk] = useState('');
   const [pen, setPen] = useState(() => { try { return localStorage.getItem('kq2_pen') !== '0'; } catch (_) { return true; } });
+  // 사진으로 답 읽기 (AI). 안 되면 지금처럼 직접 적어서 채점 (Plan B)
+  const [ai, setAi] = useState(null);
+  const [aiBusy, setAiBusy] = useState('');
+  const [aiK, setAiK] = useState({}); // 문제키: read(사진에서 읽음) · miss(잘 안 보임)
+  const fileRef = useRef(null);
+  const inpRef = useRef(inp); inpRef.current = inp;
+  useEffect(() => { let on = true; AI.aiStatus().then((r) => on && setAi(r)).catch(() => {}); return () => { on = false; }; }, []);
   function togglePen() { const v = !pen; setPen(v); try { localStorage.setItem('kq2_pen', v ? '1' : '0'); } catch (_) {} if (focus.current && focus.current.el) { try { focus.current.el.blur(); } catch (_) {} } }
   const s = OC.summary(sheet, q, rng);
   const graded = Object.values(q).some((v) => v && v.n);
@@ -45,8 +58,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       a[i] = cell;
       return { ...o, [key]: a };
     });
+    setAiK((m) => (m[key] ? { ...m, [key]: '' } : m));
   }
-  const addr = (el) => { const [key, i, c, s] = el.dataset.k.split('|'); return { key, i: Number(i), c: Number(c), s: Number(s), kind: el.dataset.kind || 'text', ko: el.dataset.ko === '1', el }; };
+  const addr = (el) => { const [key, i, c, s] = el.dataset.k.split('|'); return { key, i: Number(i), c: Number(c), s: Number(s), kind: el.dataset.kind || 'text', ko: el.dataset.ko === '1', al: el.dataset.al === '1', el }; };
   function addSym(ch) {
     const f = pen ? target() : focus.current;
     if (!f || !f.el) return toast('먼저 답 칸을 눌러 주세요', 'Thinking face');
@@ -93,6 +107,34 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   }
   useEffect(() => { if (pen && !focus.current) setTimeout(() => { if (!focus.current) { const el = fields().find((x) => !x.value.trim()); if (el) { focus.current = addr(el); setFk(el.dataset.k); } } }, 50); }, [pen]);
   const filled = (v) => (Array.isArray(v) ? v.some((x) => String(x || '').trim()) : !!String(v || '').trim());
+  async function readPhotos(files) {
+    const list = [...(files || [])].slice(0, 4);
+    if (!list.length) return;
+    let nRead = 0, err = '';
+    const miss = new Set();
+    for (let k = 0; k < list.length; k++) {
+      setAiBusy(list.length > 1 ? `사진 ${k + 1}/${list.length} 읽는 중…` : '사진 읽는 중… (10~30초)');
+      // 아직 안 적은 칸만 (맞은 문제·잠긴 문제·이미 적은 답은 건드리지 않음)
+      const cur = inpRef.current;
+      const todo = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b }))).filter((it) => !it.hold && !stOf(it).done && !(cur[it.key] || []).some(filled));
+      if (!todo.length) break;
+      let r;
+      try { r = await AI.readPhoto(list[k], todo, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', ') }); } catch (_) { r = { error: 'fail' }; }
+      if (r.error) { err = r.error; break; }
+      const got = Object.entries(r.read);
+      setInp((o) => { const n = { ...o }; for (const [key, v] of got) if (!(o[key] || []).some(filled)) n[key] = v; return n; });
+      setAiK((m) => { const n = { ...m }; for (const [key] of got) n[key] = 'read'; for (const key of r.miss) if (n[key] !== 'read') n[key] = 'miss'; return n; });
+      nRead += got.length; r.miss.forEach((x) => miss.add(x));
+    }
+    setAiBusy('');
+    if (err) {
+      sfx('bad'); toast(AI.aiErrText(err), 'Thinking face', 4500);
+      if (err === 'off' || err === 'key') setAi((a) => ({ ...(a || {}), on: false }));
+      return;
+    }
+    if (nRead) { sfx('good'); toast(`사진에서 답 ${nRead}개를 읽었어요. 노란 칸이 책에 쓴 답과 같은지 보고 채점해요${miss.size ? ` · 잘 안 보인 ${miss.size}개는 직접 적어요` : ''}`, 'Memo', 5000); }
+    else toast(miss.size ? `답이 잘 안 보였어요 (${miss.size}개). 직접 적어서 채점해요` : '사진에서 읽은 답이 없어요. 쪽 전체가 밝고 크게 보이게 다시 찍거나 직접 적어요', 'Thinking face', 4500);
+  }
   function grade() {
     // 범위 밖 문제는 비워서 채점 (안 푼 문제)
     const use = {};
@@ -128,7 +170,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const r = OC.passCheck(kid.id, date, task, sheet, q, rng);
     onPass(r);
   }
-  const box1 = (it, i, c, m, s, done, ph = '', w = '100%') => { const k = `${it.key}|${i}|${c}|${s}`; return html`<input class="input" data-k=${k} data-kind=${m.kind} data-ko=${m.ko ? '1' : '0'} inputmode=${pen ? 'none' : m.kind === 'text' ? 'text' : 'numeric'} placeholder=${done ? '' : ph}
+  const box1 = (it, i, c, m, s, done, ph = '', w = '100%') => { const k = `${it.key}|${i}|${c}|${s}`; return html`<input class="input" data-k=${k} data-kind=${m.kind} data-ko=${m.ko ? '1' : '0'} data-al=${m.al ? '1' : '0'} inputmode=${pen ? 'none' : m.kind === 'text' ? 'text' : 'numeric'} placeholder=${done ? '' : ph}
       style=${`height:${m.kind === 'text' ? 46 : 42}px;padding:0 6px;font-size:21px;width:${w};min-width:0;text-align:${m.kind === 'text' ? 'left' : 'center'}` + (pen && fk === k && !done ? ';outline:3px solid #60A5FA;outline-offset:1px' : '')} disabled=${done} autocomplete="off" autocapitalize="off" spellcheck="false"
       value=${subVal(it.key, i, c, m.kind, s)} onFocus=${(e) => { focus.current = addr(e.target); setFk(k); }}
       onInput=${(e) => setSub(it.key, i, c, m.kind, s, e.target.value)} />`; };
@@ -162,12 +204,14 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   }
   const stOf = (it) => {
     const c = q[it.key] || {};
-    const ui = ST_UI[c.st] || null;
+    const ax = !c.st && aiK[it.key] ? AI_UI[aiK[it.key]] : null;
+    const ui = ST_UI[c.st] || ax || null;
     const open = c.st === 'bad' && !!reopen[it.key];
     const done = c.st === 'ok' || c.st === 'lock' || c.st === 'chk' || (c.st === 'bad' && !open);
     const left = OC.MAX_TRIES - (Number(c.n) || 0);
     // 틀린 문제: ✗ 버튼을 누르면 답을 지우고 다시 적을 수 있음 (누르기 전에는 잠겨 있어서 채점을 또 눌러도 기회가 안 줄어요)
-    const tag = c.st === 'bad' && !open
+    const tag = ax ? html`<span class="tiny bold" style=${`text-align:right;white-space:nowrap;color:${ax.c}`}>${ax.t}</span>`
+      : c.st === 'bad' && !open
       ? html`<button class="btn sm" title="지우고 다시 적기" style=${`height:32px;padding:0 8px;white-space:nowrap;color:${ui.c};border-color:${ui.c}66;background:#fff`} onClick=${() => reset(it)}><b style="font-size:16px">✗</b> 다시 · 기회 ${left}</button>`
       : html`<span class="tiny bold" style=${`min-width:54px;text-align:right;color:${ui ? ui.c : 'var(--muted)'}`}>${ui ? (c.st === 'bad' ? `다시 적기 · 기회 ${left}` : c.st === 'ok' ? '✓ 맞음' : '아빠 확인') : ''}</span>`;
     return { c, ui, done, tag };
@@ -199,6 +243,11 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
         <div class="tiny muted" style="margin-top:4px">칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
+      ${ai && ai.on && html`<div class="row wrap" style="gap:8px;align-items:center;padding:8px 10px;border:1.5px dashed #F59E0B;border-radius:12px;background:#FFFBEB">
+        <button class="btn primary" disabled=${!!aiBusy} onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${18} />${aiBusy || '사진 찍어서 답 읽기'}</button>
+        <span class="tiny muted grow" style="min-width:200px">책 한 쪽씩 밝고 크게 찍어요 (여러 장 가능). 읽은 답은 노란 칸에 들어가요. <b>책에 쓴 답과 같은지 보고</b> 채점을 눌러요. 잘 안 보인 문제는 직접 적어요.</span>
+        <input ref=${fileRef} type="file" accept="image/*" multiple style="display:none" onChange=${(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; readPhotos(f); }} />
+      </div>`}
       <div class="row wrap" style="gap:4px;align-items:center;position:sticky;top:-24px;z-index:3;background:#fff;padding:6px 0;border-bottom:1px solid var(--line)">
         <span class="tiny muted">오늘 문제 ${sheet.blocks.reduce((n, b) => n + shown(b).length, 0)}칸 · 눌러서 이동</span>
         ${sheet.blocks.flatMap((b) => shown(b)).map((it) => { const c = q[it.key] || {}; const ui = ST_UI[c.st]; const has = (inp[it.key] || []).some(filled); return html`<button key=${it.key} class="btn sm" style=${`height:30px;padding:0 8px;font-weight:700;color:${ui ? ui.c : it.hold ? '#9A6100' : '#334155'};background:${ui ? ui.bg : it.hold ? '#FFFBEB' : has ? '#EEF2FF' : '#fff'};border-color:${ui ? ui.c + '55' : 'var(--line)'}`} onClick=${() => jump(it)}>${it.no}${it.sub || ''}${c.st === 'ok' ? ' ✓' : c.st === 'bad' ? ' ✗' : it.hold ? ' 아빠' : ''}</button>`; })}
@@ -214,7 +263,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       </div>`)}
       <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
         <div class="row" style="gap:6px;align-items:center"><button class="btn sm" style=${'height:32px;padding:0 10px;' + (pen ? 'background:#EEF2FF;color:#3730A3' : '')} onPointerDown=${(e) => e.preventDefault()} onClick=${togglePen}><${Icon} name=${pen ? 'pencil' : 'square-pen'} size=${16} />${pen ? '손글씨로 적는 중 · 키보드로 바꾸기' : '키보드로 적는 중 · 손글씨로 바꾸기'}</button>${pen ? html`<span class="tiny muted">파란 테두리 칸에 들어가요. 칸을 눌러서 바꿔요</span>` : ''}</div>
-        ${pen && html`<${InkPad} onText=${penText} onKey=${penKey} height=${120} autoKo=${!!(focus.current && focus.current.ko)} k=${fk} />`}
+        ${pen && html`<${InkPad} onText=${penText} onKey=${penKey} height=${120} autoKo=${!!(focus.current && focus.current.ko)} al=${!!(focus.current && focus.current.al)} k=${fk} />`}
         <div class="row wrap" style="gap:4px">${SYMS.map((ch) => html`<button key=${ch} class="btn sm" style="height:32px;min-width:36px;padding:0 8px" onPointerDown=${(e) => e.preventDefault()} onClick=${() => addSym(ch)}>${ch}</button>`)}</div>
         ${graded && html`<div class="small">맞음 <b>${s.ok}</b> · 다시 풀기 <b style="color:#BE123C">${s.bad}</b>${s.lock + s.chk ? html` · 아빠 확인 <b>${s.lock + s.chk}</b>` : ''}${s.hold ? html` · 아빠가 채점 ${s.hold}` : ''}${s.todo ? html` · 안 푼 문제 ${s.todo}` : ''}</div>`}
         <div class="row wrap" style="gap:8px;justify-content:flex-end">
