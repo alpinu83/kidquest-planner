@@ -22,7 +22,10 @@ function Pic({ id, alt = '', style = '' }) {
 // ---------- 1) 풀기 전 쪽 사진 찍기 (수학 타이머를 처음 켤 때) ----------
 export function OatCapture({ kid, date, task, onDone, onClose }) {
   const [busy, setBusy] = useState(false);
-  const [shots, setShots] = useState(() => O.pagesFor(kid, date, task.id).length);
+  const [ids, setIds] = useState(() => O.pagesFor(kid, date, task.id).map((p) => p.id)); // 찍은 사진 (오래된 순)
+  const [local, setLocal] = useState({}); // 방금 찍은 사진은 바로 미리보기
+  const [big, setBig] = useState(null); // 크게 보는 사진 id
+  const shots = ids.length;
   const b = O.bookInfo(task);
   async function onFile(e) {
     const files = Array.from((e.target.files) || []);
@@ -32,8 +35,10 @@ export function OatCapture({ kid, date, task, onDone, onClose }) {
     try {
       for (const f of files) {
         const url = await compressImage(f, 2000, 0.72);
-        await O.savePage(kid.id, date, task, url, kid.id);
-        setShots((n) => n + 1);
+        const pid = await O.savePage(kid.id, date, task, url, kid.id);
+        setLocal((m) => ({ ...m, [pid]: url }));
+        setIds((a) => [...a, pid]);
+        if (files.length === 1) setBig(pid);
       }
       sfx('good');
     } catch (_) {
@@ -41,14 +46,42 @@ export function OatCapture({ kid, date, task, onDone, onClose }) {
     }
     setBusy(false);
   }
+  async function remove(pid) {
+    setBusy(true);
+    try { await O.deletePage(kid.id, pid); setIds((a) => a.filter((x) => x !== pid)); setBig(null); }
+    catch (_) { toast('사진을 지우지 못했어요. 다시 해 주세요', 'Thinking face'); }
+    setBusy(false);
+  }
+  const Img = ({ id, style = '' }) => local[id]
+    ? html`<img src=${local[id]} alt="찍은 쪽 사진" style=${'display:block;width:100%;border-radius:12px;border:1px solid var(--line);background:#fff;' + style} />`
+    : html`<${Pic} id=${id} alt="찍은 쪽 사진" style=${style} />`;
+  if (big && ids.includes(big)) {
+    const n = ids.indexOf(big) + 1;
+    return html`<${Modal} title=${`찍은 사진 ${n} / ${shots}`} icon="Video camera" onClose=${() => setBig(null)}>
+      <div class="stack" style="gap:12px">
+        <div class="tip"><${Emo} name="Eyes" size=${22} /><div>문제 번호와 글씨가 <b>흐리지 않고 잘 보이는지</b> 확인해요. 잘린 곳이 있으면 지우고 다시 찍어요.</div></div>
+        <div style="max-height:62vh;overflow:auto;border-radius:12px"><${Img} id=${big} /></div>
+        <div class="row" style="gap:8px">
+          <button class="btn lg" style="flex:1;color:#B91C1C" disabled=${busy} onClick=${() => remove(big)}><${Icon} name="trash-2" size=${18} />지우고 다시 찍기</button>
+          <button class="btn primary lg" style="flex:1" disabled=${busy} onClick=${() => setBig(null)}><${Icon} name="check" size=${18} />잘 찍혔어요</button>
+        </div>
+      </div>
+    <//>`;
+  }
   return html`<${Modal} title="풀기 전에 사진 찍기" icon="Video camera" onClose=${onClose}>
     <div class="stack" style="gap:14px">
       <div class="tip"><${Emo} name="Memo" size=${22} /><div><b>${task.title}</b><br />오늘 풀 쪽을 <b>풀기 전에</b> 찍어 주세요.${b.pages.length ? ` (${b.pages.length}쪽)` : ''} 틀린 문제를 오답노트에 넣을 때 써요.</div></div>
+      ${shots ? html`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+        ${ids.map((id, i) => html`<button key=${id} class="btn" style="padding:4px;position:relative;height:auto;display:block" aria-label=${`사진 ${i + 1} 크게 보기`} onClick=${() => setBig(id)}>
+          <${Img} id=${id} style="height:110px;object-fit:cover" />
+          <span class="tiny" style="position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.55);color:#fff;border-radius:8px;padding:1px 6px">${i + 1}</span>
+        </button>`)}
+      </div>` : ''}
       <label class=${'btn primary lg block' + (busy ? ' disabled' : '')} style="cursor:pointer">
         <${Icon} name="camera" size=${20} />${busy ? '저장 중…' : shots ? '한 장 더 찍기' : '사진 찍기'}
         <input type="file" accept="image/*" capture="environment" class="sr" disabled=${busy} onChange=${onFile} />
       </label>
-      <div class="row between"><span class="small">${shots ? `찍은 사진 ${shots}장` : '아직 찍은 사진이 없어요'}</span>
+      <div class="row between"><span class="small">${shots ? `찍은 사진 ${shots}장 · 눌러서 크게 보기` : '아직 찍은 사진이 없어요'}</span>
         <label class="small muted" style="cursor:pointer;text-decoration:underline">앨범에서 고르기<input type="file" accept="image/*" multiple class="sr" disabled=${busy} onChange=${onFile} /></label></div>
       <button class="btn lg block" disabled=${busy || !shots} onClick=${onDone}><${Icon} name="timer" size=${18} />다 찍었어요, 타이머 시작</button>
       <button class="btn sm" style="align-self:center;opacity:.75" disabled=${busy} onClick=${() => { O.skipPhoto(kid.id, date, task); onDone(); }}>사진 없이 시작 (부모님께 표시돼요)</button>
