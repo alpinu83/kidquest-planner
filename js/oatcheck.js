@@ -1,6 +1,6 @@
 // 답 입력 채점 (v2.16.0, ①② 칸별 채점 v2.16.3)
 // 수학 숙제를 다 풀고 완료를 누르면 문제별 답을 입력 → 바로 맞음/틀림 (정답은 안 보여줌)
-// - 틀린 문제는 그날 다시 풀어 고쳐 적기, 같은 문제 3번 틀리면 입력 잠금 → 아빠 확인
+// - 채점하면 칸이 잠김. 틀린 문제는 ✗를 눌러 지우고 다시 적기 (채점을 두 번 눌러도 기회 안 줄어요), 같은 문제 5번 틀리면 입력 잠금 → 아빠 확인
 // - 입력한 문제가 모두 맞아야(또는 아빠 확인으로 넘어가야) 숙제 완료
 // - 처음에 틀린 문제는 오늘 고쳐도 주말 오답노트에 들어감 (쪽 사진에서 고르기, 사진이 없으면 자동 등록)
 // - 풀이 참조·그림·예시 답·서술형 문제는 입력 없이 아빠 확인
@@ -13,7 +13,7 @@ import * as O from './oat.js';
 import { partsOf, judge, cellsOf, shapeHint, cellKind, koCell, cellFill } from './answer.js';
 import { uid } from './util.js';
 
-export const MAX_TRIES = 3;
+export const MAX_TRIES = 5;
 const S = () => db.getState();
 
 export const ansOn = (kid) => !!kid && ((kid.limits || {}).oatAnswer !== false);
@@ -45,6 +45,11 @@ export async function sheetFor(t) {
     b.label = f === l ? `${f}쪽` : `${f}~${l}쪽`;
     // 같은 번호표가 숙제 범위 밖 쪽까지 이어지면(단원 문제 묶음) 오늘 푼 번호만 고르게 함
     b.wide = same(base[`p${f - 1}`], b.tbl) || same(base[`p${l + 1}`], b.tbl);
+    // 같은 번호표가 이어지는 전체 쪽 범위 (여러 날로 나눈 숙제 찾을 때 씀)
+    let s0 = f, s1 = l;
+    while (same(base[`p${s0 - 1}`], b.tbl)) s0--;
+    while (same(base[`p${s1 + 1}`], b.tbl)) s1++;
+    b.span = [s0, s1];
     b.qs = Object.keys(b.tbl).sort((x, y) => (parseInt(x, 10) - parseInt(y, 10)) || String(x).localeCompare(String(y)))
       .map((no) => ({ key: `${f}_${String(no).replace(/[.#$\[\]\/\s]/g, '')}`, no, ans: String(b.tbl[no]), parts: partsOf(b.tbl[no]) }));
     // ①②③ · (1)(2)처럼 나뉜 문제는 칸마다 따로 채점 (안 적은 칸은 틀림이 아니라 안 푼 문제)
@@ -63,7 +68,71 @@ export async function sheetFor(t) {
     });
     delete b.tbl;
   }
-  return { book: info.book, part: info.part, pages: info.pages, blocks };
+  const secs = Object.keys(a).filter((k) => !/^p\d+$/.test(k) && a[k] && typeof a[k] === 'object');
+  return { book: info.book, part: info.part, sec: sec && typeof sec === 'object' ? O.partKey(info.part) : '', secs, pages: info.pages, blocks };
+}
+
+// 저장된 '오늘 푼 번호' 범위 검사: 묶음이 아닌 쪽은 항상 전부, 정답표가 바뀌어 범위가 맞지 않으면 기본값
+export function fixRng(sheet, rng, base = null) {
+  const out = {};
+  for (const b of (sheet ? sheet.blocks : [])) {
+    const L = b.qs.length;
+    const r = rng && rng[b.from];
+    const d = (base && base[b.from]) || [0, Math.max(0, L - 1)];
+    out[b.from] = b.wide && Array.isArray(r) && r[0] >= 0 && r[1] < L && r[0] <= r[1] ? r : d;
+  }
+  return out;
+}
+
+// 제목의 문제 번호 범위: "실력다지기 1~15" → {a:1,b:15}, "~34" → {a:null,b:34}
+const nosOf = (title) => { const m = /(?:^|\s)(\d+)?\s*~\s*(\d+)(?=\s|$)/.exec(String(title || '').replace(/\s*p\.\s*\d.*$/, '')); return m ? { a: m[1] ? Number(m[1]) : null, b: Number(m[2]) } : null; };
+
+// 같은 번호표 묶음(Step·단평 등)을 여러 날 숙제로 나눴으면 날짜 순서대로 문제를 똑같이 나눔 (이틀이면 반반, 사흘이면 3등분)
+// 제목에 "1~15"처럼 번호가 있으면 그 번호를 씀. 아이가 '오늘 푼 번호'로 바꿀 수 있음
+export function shareRng(kid, task, sheet) {
+  const out = {};
+  const info = O.bookInfo(task);
+  const secOf = (part) => { const k = O.partKey(part); return (sheet.secs || []).includes(k) ? k : ''; };
+  for (const b of sheet.blocks) {
+    const L = b.qs.length;
+    out[b.from] = [0, Math.max(0, L - 1)];
+    if (!b.wide || !L || !b.span) continue;
+    const nos = [...new Set(b.qs.map((q) => String(q.no)))];
+    // 같은 묶음을 나눠 가진 숙제들 (같은 아이 · 같은 책 · 같은 파트 · 쪽이 묶음 안)
+    const sib = [];
+    for (const [d, day] of Object.entries((kid && kid.tasks) || {})) for (const [id, t2] of Object.entries(day || {})) {
+      if (!t2 || !O.isOatTask(t2)) continue;
+      const bi = O.bookInfo(t2);
+      if (bi.book !== info.book || secOf(bi.part) !== (sheet.sec || '')) continue;
+      const ps = bi.pages.filter((p) => p >= b.span[0] && p <= b.span[1]);
+      if (!ps.length) continue;
+      // 같은 쪽을 다시 내준 숙제(다시 풀기·밀린 것)는 한 번만 셈
+      const key = `${Math.min(...ps)}-${Math.max(...ps)}`;
+      const g = sib.find((x) => x.key === key);
+      if (g) g.ids.push(t2.id || id); else sib.push({ key, ids: [t2.id || id], p: Math.min(...ps), q: Math.max(...ps), nos: nosOf(t2.title) });
+    }
+    sib.sort((x, y) => x.p - y.p || x.q - y.q);
+    const k = sib.findIndex((x) => x.ids.includes(task.id));
+    if (k < 0) continue;
+    let lo = 0, hi = nos.length - 1;
+    const ex = sib[k].nos;
+    if (ex) {
+      const prevEnd = Math.max(0, ...sib.slice(0, k).map((x) => (x.nos ? x.nos.b : 0)));
+      const a = ex.a != null ? ex.a : prevEnd + 1;
+      const inR = nos.map((n) => { const v = parseInt(n, 10); return v >= a && v <= ex.b; });
+      lo = inR.indexOf(true); hi = inR.lastIndexOf(true);
+      if (lo < 0) continue;
+    } else {
+      if (sib.length < 2) continue;
+      const N = sib.length;
+      lo = Math.floor((k * nos.length) / N); hi = Math.floor(((k + 1) * nos.length) / N) - 1;
+      if (hi < lo) continue;
+    }
+    const first = b.qs.findIndex((q) => String(q.no) === nos[lo]);
+    let last = -1; b.qs.forEach((q, i) => { if (String(q.no) === nos[hi]) last = i; });
+    if (first >= 0 && last >= first) out[b.from] = [first, last];
+  }
+  return out;
 }
 
 // 화면에 보이는 문제 이름: 4번 ②
@@ -81,8 +150,11 @@ export function gradeRound(sheet, q0, inputs, rng = null) {
     const cur = q[it.key] || {};
     if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
     const inp = (inputs[it.key] || []).map((v) => (Array.isArray(v) ? v.map((x) => String(x || '')) : String(v || '')));
+    // 지난번에 틀린 답을 그대로 다시 채점하면 기회를 쓰지 않음
+    if (cur.st === 'bad' && JSON.stringify(inp) === JSON.stringify(cur.i || [])) continue;
     const j = judge(it.ans, inp);
-    if (j.st === '' || j.st === 'hold' || j.st === 'fmt') { if (cur.n) q[it.key] = { ...cur, i: inp }; continue; }
+    // 빈 칸·이번에 안 넣은 문제는 지난 기록 그대로 (지난 답을 지우지 않음)
+    if (j.st === '' || j.st === 'hold' || j.st === 'fmt') continue;
     const n = (Number(cur.n) || 0) + 1;
     let st = j.st;
     if (st === 'bad' && n >= MAX_TRIES) st = 'lock';
@@ -175,7 +247,7 @@ export function checksOf(kid) {
   for (const [d, m] of Object.entries(((kid && kid.oat) || {}).checks || {})) for (const [tid, c] of Object.entries(m || {})) if (c) out.push({ ...c, date: d, taskId: tid });
   return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0)));
 }
-// 아빠가 볼 것: 입력 안 함, 다시 풀었음, 통과했지만 아빠 확인 문제(모양·3번 틀림·그림/풀이)가 남은 것
+// 아빠가 볼 것: 입력 안 함, 다시 풀었음, 통과했지만 아빠 확인 문제(모양·5번 틀림·그림/풀이)가 남은 것
 export const needsParent = (c) => c.status === 'skip' || c.status === 'redo' || (c.status === 'pass' && !c.ack && c.cnt && (c.cnt.chk || c.cnt.lock || c.cnt.hold));
 export const parentList = (kid) => checksOf(kid).filter(needsParent);
 export function parentAck(kidId, date, taskId) {
