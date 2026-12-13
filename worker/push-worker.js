@@ -391,19 +391,19 @@ function aiPrompt(meta) {
 function aiVerifyPrompt(meta) {
   const lines = (meta.items || []).slice(0, 30).map((it) => {
     const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}: ${AI_KINDS[c.k] || AI_KINDS.text}`).join(' / ');
-    return `- key=${it.key} | ${it.label} | 1차판독="${it.kidRead || ''}" | 정답="${it.expected || ''}" | ${cs}`;
+    return `- key=${it.key} | ${it.label} | 1차판독="${it.kidRead || ''}" | ${cs}`;
   }).join('\n');
   return [
-    '이 사진은 한국 초등·중등 수학 문제집 쪽이며, 아이가 연필로 적은 답을 1차 OCR로 읽었을 때 오답으로 나온 문제들만 다시 정밀 확인합니다.',
+    '이 사진은 한국 초등·중등 수학 문제집 쪽이며, 1차 빠른 판독에서 오독 가능성이 있는 소수 문제만 정밀하게 다시 읽습니다.',
     `책: ${meta.book || ''} ${meta.pages ? '· 쪽: ' + meta.pages : ''}`,
-    '할 일: 아래 목록의 각 문제에 대해 사진 속 아이의 실제 손글씨를 아주 꼼꼼히 다시 보고, 1차 판독 오류로 억울하게 틀린 것인지(match=true) 실제로 아이가 틀리게 적은 것인지(match=false) 판정하세요.',
-    '엄격한 규칙:',
-    '1. 먼저 사진 속 해당 문제 답 칸과 그 주변(네모칸 밖으로 삐져나온 숫자·부호·기호 포함)에서 실제로 보이는 손글씨 획을 있는 그대로 seen에 적으세요.',
-    '2. 절대 정답에 맞춰 지어내지 마세요! 아이가 실제로 다른 숫자·부호·식을 썼거나 답이 비어 있으면 반드시 match=false로 판정하세요.',
-    '3. 아이의 실제 손글씨가 정답과 수학적으로 같고(예: 1차 판독이 지수 3^2를 32로, √3을 v3으로, 네모칸 밖 - 부호나 괄호 ( )를 놓쳤을 뿐 실제로 맞게 쓴 경우) 눈으로 확실할 때만 match=true, sure=true로 두고 cells에 정돈된 표기를 넣으세요.',
-    '4. 글씨가 너무 흐리거나 지워져 판단이 애매하면 match=false, sure=false로 두세요.',
-    '5. cells 표기: 분수는 a/b, 대분수는 "2 1/4", 거듭제곱은 x^2, 제곱근은 √3·√(x+1), 괄호는 ( ), 음수는 -, 단위는 빼고 칸 수와 같은 개수로 채우세요.',
-    '재확인 문제 목록:',
+    '할 일: 아래 문제들의 손글씨 답을 아주 꼼꼼히 관찰해, 아이가 실제로 쓴 답이 무엇인지 객관적으로 다시 적으세요.',
+    '규칙:',
+    '1. 문제를 풀거나 정답을 추측하지 마세요. 오직 사진 속 연필 획만 보고 아이가 실제로 적은 답 그대로 적으세요.',
+    '2. 네모칸·밑줄·괄호 밖으로 삐져나온 숫자·부호(-, ±)·기호, 오른쪽 위 작은 지수(x^2, 3^2), 루트(√), 괄호 ( ), 흐린 연필 가로획(예: 4와 11의 구분)을 아주 세밀하게 확인하세요.',
+    '3. 먼저 실제로 보이는 획의 특징과 글씨를 seen에 짧게 적고, 정돈된 최종 표기를 cells에 넣으세요.',
+    '4. 눈으로 보아 어떤 숫자인지 확실하면 sure=true. 글씨가 너무 흐리거나 두 숫자로 헷갈려 객관적으로 판단하기 어려우면 가장 가까운 값을 cells에 적되 반드시 sure=false로 두세요.',
+    '5. cells 표기: 분수는 a/b, 대분수는 "2 1/4", 거듭제곱은 x^2, 제곱근은 √3·√(x+1), 괄호는 ( ), 음수는 -, 단위(개, cm 등)와 바깥 괄호는 빼고 칸 수와 같은 개수로 채우세요.',
+    '정밀 재판독 목록:',
     lines
   ].join('\n');
 }
@@ -482,10 +482,10 @@ async function aiRead(meta, img, env) {
 }
 
 async function aiVerify(meta, img, env) {
-  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, seen: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, match: { type: 'BOOLEAN' }, sure: { type: 'BOOLEAN' } }, required: ['key', 'seen', 'cells', 'match', 'sure'] } } }, required: ['items'] };
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, seen: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'seen', 'cells', 'sure'] } } }, required: ['items'] };
   const r = await aiCall(aiVerifyPrompt(meta), schema, img, env, { think: 'medium', budget: 60000, proModels: aiVerifyModels(env) });
   if (!r.ok) return r;
-  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, seen: String(x.seen || '').slice(0, 60), cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), match: !!x.match, sure: !!x.sure }));
+  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, seen: String(x.seen || '').slice(0, 60), cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
   return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
 }
 
@@ -512,7 +512,7 @@ async function aiRoute(req, env, path) {
   if (path === '/ai/verify') {
     const r = await aiVerify(meta, img, env);
     await aiUse(fam, r.ok ? { n: 1, verify: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
-    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/verify', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', n: (r.items || []).length, matched: (r.items || []).filter((x) => x.match && x.sure).length }); } catch (_) {}
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/verify', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', n: (r.items || []).length, sure: (r.items || []).filter((x) => x.sure).length }); } catch (_) {}
     return json(r);
   }
   // 받았다는 표시 (요청이 워커까지 왔는지 확인용)

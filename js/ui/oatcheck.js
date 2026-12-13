@@ -170,10 +170,10 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     for (const it of [...pc.part, ...pc.fmt]) delete use[it.key];
     setBusy(true);
     let nq = OC.gradeRound(sheet, q, use, rng);
-    // 2단계 AI 정밀 재확인: 사진으로 읽은 문제 중 1차에서 틀리게 나온 항목만 사진과 정답을 워커에서 대조
+    // 2단계 블라인드 AI 정밀 재판독: 사진으로 읽은 문제 중 1차에서 틀리게 나온 항목만 정답 없이 상위 모델로 재판독
     const badPhoto = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b })))
       .filter((it) => nq[it.key] && nq[it.key].st === 'bad' && aiImgRef.current.has(it.key) && (use[it.key] || []).some(filled));
-    let fixedN = 0;
+    let fixedN = 0, unsureKeys = [];
     if (badPhoto.length && ai && ai.on) {
       setAiBusy(`필기 정밀 재확인 중… (${badPhoto.length}개)`);
       const byImg = new Map();
@@ -186,16 +186,25 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       const patched = {};
       for (const [im, group] of byImg.entries()) {
         const vr = await AI.verifyPhoto(im, group, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', ') });
-        if (vr.ok && vr.fixed) Object.assign(patched, vr.fixed);
+        if (vr.ok) {
+          if (vr.fixed) Object.assign(patched, vr.fixed);
+          if (vr.unsure && vr.unsure.length) unsureKeys.push(...vr.unsure);
+        }
       }
+      // 글씨가 모호해 판독 불가한 문제는 이번 채점에서 제외(기회 차감 안 함) → 아이가 직접 확인
+      for (const k of unsureKeys) delete use[k];
       const pKeys = Object.keys(patched);
       if (pKeys.length) {
         for (const k of pKeys) use[k] = patched[k];
         setInp((o) => ({ ...o, ...patched }));
-        nq = OC.gradeRound(sheet, q, use, rng);
-        fixedN = pKeys.length;
       }
-      // 재확인 끝난 키는 중복 호출 방지
+      if (pKeys.length || unsureKeys.length) {
+        nq = OC.gradeRound(sheet, q, use, rng);
+        fixedN = pKeys.filter((k) => nq[k] && nq[k].st === 'ok').length;
+      }
+      if (unsureKeys.length) {
+        setAiK((m) => { const n = { ...m }; for (const k of unsureKeys) n[k] = 'guess'; return n; });
+      }
       for (const it of badPhoto) aiImgRef.current.delete(it.key);
       setAiBusy('');
     }
@@ -207,7 +216,8 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const msg = [];
     if (pc.part.length) msg.push(`빈 칸이 남았어요: ${pc.part.map(OC.nm).join(', ')} (빈 칸을 채우고 다시 채점)`);
     if (pc.fmt.length) msg.push(`대분수는 띄어 써요 (예: 1 1/4): ${pc.fmt.map(OC.nm).join(', ')}`);
-    if (msg.length) { sfx('bad'); toast(msg.join(' · '), 'Thinking face', 4200); }
+    if (unsureKeys.length) msg.push(`글씨가 흐리거나 헷갈리는 ${unsureKeys.length}개는 책 보고 직접 확인 후 다시 채점해요`);
+    if (msg.length) { sfx('bad'); toast(msg.join(' · '), 'Thinking face', 4500); }
     else if (ns.bad) { sfx('bad'); vibrate(30); toast(`${fixedN ? `필기 재확인으로 ${fixedN}개 보정 · ` : ''}다시 풀어 볼 문제 ${ns.bad}개! ✗를 눌러 지우고 다시 적어요`, 'Thinking face', 3600); }
     else if (ns.pass) { sfx('good'); vibrate(15); toast(fixedN ? `필기 재확인으로 ${fixedN}개 보정 · 모두 통과!` : '입력한 문제 모두 통과!', 'Party popper'); }
     setBusy(false);
