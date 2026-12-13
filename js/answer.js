@@ -33,6 +33,17 @@ export function holdWhy(ans) {
 // 여러 칸 답 나누기: "(1) 4.4 (2) 7.01", "① 300, <, 310 ② 600"
 export function splitParts(ans) {
   const s = String(ans ?? '').trim();
+  // [식] … [답] … : 식은 아빠 확인, 답만 입력
+  if (/^\[(식|답)\]/.test(s)) {
+    return s.split(/\[(식|답)\]\s*/).reduce((o, v, i, a) => { if (i % 2 === 1) o.push({ lab: v, v: String(a[i + 1] || '').trim() }); return o; }, []);
+  }
+  // 방법1: … / 방법2: …
+  if (/^방법\s*1\s*:?\s/.test(s) && /방법\s*2\s*:?\s/.test(s)) {
+    return s.split(/\s*\/?\s*방법\s*(\d)\s*:?\s*/).reduce((o, v, i, a) => { if (i % 2 === 1) o.push({ lab: `방법${v}`, v: String(a[i + 1] || '').trim().replace(/\s*\/\s*$/, '') }); return o; }, []);
+  }
+  // (위에서부터) (1) … (2) …
+  const hh = /^(\((?:위|아래|왼쪽|오른쪽|앞|뒤)[^)]{0,6}부터\))\s*(?=\(1\))/.exec(s);
+  if (hh && /\(2\)/.test(s)) return splitParts(s.slice(hh[0].length)).map((p) => ({ ...p, v: `${hh[1]} ${p.v}` }));
   if (/^\(1\)/.test(s) && /\(2\)/.test(s)) {
     return s.split(/\((\d{1,2})\)/).reduce((o, v, i, a) => { if (i % 2 === 1) o.push({ lab: `(${v})`, v: String(a[i + 1] || '').trim() }); return o; }, []);
   }
@@ -49,6 +60,92 @@ export function splitParts(ans) {
     if (out.length >= 2 && out.every((p) => p.v)) return out;
   }
   return [{ lab: '', v: s }];
+}
+
+// 한 칸 답을 여러 작은 칸으로 나누기: "(위에서부터) 760, 800 / 810, 900" → 머리말 + [760, 800, 810, 900]
+// 아이가 쉼표를 안 적어도 되게. 기호 고르기(①, ③ / ㄱ, ㄷ)는 몇 개인지 드러나지 않게 한 칸 그대로
+// 괄호 안 쉼표((1,3), A(0, -4))와 천 단위 쉼표(12,000)는 나누지 않음. "x=2", "넓이: 18" 같은 이름표는 칸 앞에 따로 보여 줌
+function splitTop(s) {
+  const out = []; let cur = '', d = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if ('([{'.includes(ch)) d++;
+    else if (')]}'.includes(ch)) d = Math.max(0, d - 1);
+    if (d === 0 && ch === ',' && !(/\d$/.test(cur) && /^\d{3}(?!\d)/.test(s.slice(i + 1)))) { out.push(cur); cur = ''; continue; }
+    if (d === 0 && ch === '/' && /\s$/.test(cur) && /^\s/.test(s.slice(i + 1))) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+export function cellsOf(v) {
+  const s0 = String(v ?? '').trim();
+  const hm = /^\(((?:위|아래|왼쪽|오른쪽|앞|뒤)[^)]{0,6}부터)\)\s*/.exec(s0);
+  const head = hm ? hm[1] : '';
+  const s = hm ? s0.slice(hm[0].length) : s0;
+  const raw = splitTop(s);
+  if (raw.length < 2) return null;
+  if (raw.every((x) => /^([①-⑩]|[㉠-㉩]|[ㄱ-ㅎ]|[가-하])$/.test(x))) return null;
+  const cells = raw.map((x) => {
+    let m = /^(∠?[a-zA-Z]{1,4}|호\s?[A-Z]{2}|[㉠-㉩])\s*=\s*([^=]+)$/.exec(x);
+    if (m) return { lab: m[1], sep: '=', v: m[2].trim() };
+    m = /^([가-힣㉠-㉩㉮-㉻ㄱ-ㅎA-Za-z0-9][^:]{0,11}?)\s*:\s*(.+)$/.exec(x);
+    if (m) return { lab: m[1].trim(), sep: ': ', v: m[2].trim() };
+    m = /^(넓이|둘레|부피|겉넓이|밑넓이|옆넓이|길이|높이|\([가-하]\))\s+(.+)$/.exec(x);
+    if (m) return { lab: m[1], sep: ' ', v: m[2].trim() };
+    return { lab: '', sep: '', v: x };
+  });
+  return { head, cells };
+}
+// 작은 칸 입력을 정답과 같은 모양으로 이어 붙이기 (이름표 포함)
+export function joinCells(v, arr) {
+  const c = cellsOf(v);
+  return (arr || []).map((y, i) => { const t = String(y || '').trim(); if (!t) return ''; const cl = c && c.cells[i]; return cl && cl.lab ? cl.lab + cl.sep + t : t; }).filter(Boolean).join(', ');
+}
+// 칸 모양: 대분수(□ □/□) · 분수(□/□) · 부등호 버튼 · 좌표 ( □ , □ ) · 글자칸
+// 값은 안 보여주고 모양만 책처럼 보여 줘서 띄어쓰기·빗금 실수를 막음
+const bare = (v) => stripHead(v).replace(new RegExp('(\\d|π|\\))\\s*(?:' + UNITS + ')$'), '$1').trim();
+export function cellKind(v) {
+  const s = bare(v);
+  if (/^\d+\s*(?:와|과|\s)\s*\d+\s*\/\s*\d+$/.test(s)) return 'mixed';
+  if (/^\d+\s*\/\s*\d+$/.test(s)) return 'frac';
+  if (/^[<>=]$/.test(s)) return 'sign';
+  if (/^-?\d+(\.\d+)?$/.test(s)) return 'num';
+  if (/^\(\s*-?[\w./]+\s*,\s*-?[\w./]+\s*\)$/.test(s)) return 'coord';
+  return 'text';
+}
+export function shapeHint(v) {
+  const s = bare(v);
+  if (/^-?\d+\s*\/\s*\d+$/.test(s)) return '분수';
+  if (/^\d+\s*(?:와|과|\s)\s*\d+\s*\/\s*\d+$/.test(s)) return '대분수';
+  if (/^-?\d*\.\d+$/.test(s)) return '소수';
+  if (/^[≤≥<>=]$/.test(s)) return '부등호';
+  if (/^[㉠-㉩]$/.test(s)) return '기호 (ㄱ, ㄴ…)';
+  if (/[a-zA-Zπ√^²³]/.test(s)) return '식 (기호 버튼)';
+  return '';
+}
+// 한글 답이면 손글씨판을 한글로
+export const koCell = (v) => /[가-힣]/.test(bare(v)) && !/^[\d\s.,/와과]+$/.test(bare(v));
+// 칸 입력을 정답 비교용 글자로: 대분수 "w n/d", 분수 "n/d", 좌표 "(x,y)" (입력칸은 숫자만)
+export function composeCell(kind, subs) {
+  const t = (subs || []).map((x) => String(x || '').trim());
+  if (kind === 'mixed') return t.some(Boolean) ? `${t[0]} ${t[1]}/${t[2]}` : '';
+  if (kind === 'frac') return t.some(Boolean) ? `${t[0]}/${t[1]}` : '';
+  if (kind === 'coord') return t.some(Boolean) ? `(${t[0]},${t[1]})` : '';
+  return t[0] || '';
+}
+export function splitCell(kind, v) {
+  const s = String(v || '');
+  if (kind === 'mixed') { const m = /^(\S*) (\S*)\/(\S*)$/.exec(s); return m ? [m[1], m[2], m[3]] : [s, '', '']; }
+  if (kind === 'frac') { const m = /^(\S*)\/(\S*)$/.exec(s); return m ? [m[1], m[2]] : [s, '']; }
+  if (kind === 'coord') { const m = /^\((.*),(.*)\)$/.exec(s); return m ? [m[1], m[2]] : [s, '']; }
+  return [s];
+}
+// 칸 상태: '' 비었음 · 'part' 덜 채움 · 'full'
+export function cellFill(kind, v) {
+  const sub = splitCell(kind, v).map((x) => String(x || '').trim());
+  const n = sub.filter(Boolean).length;
+  return !n ? '' : n < sub.length ? 'part' : 'full';
 }
 
 // 비교용으로 모양 맞추기
@@ -82,8 +179,17 @@ function numVal(t) {
 const sameNums = (a, b) => a.length === b.length && a.every((v, i) => v !== null && b[i] !== null && Math.abs(v - b[i]) < 1e-9);
 
 // 한 칸 비교: 'ok' | 'chk'(값은 같고 모양이 다름 → 부모 확인) | 'bad' | ''(빈칸)
+// 문자식 항 순서만 다르면 맞음 (3x²-13x+8 ↔ 8-13x+3x²)
+function terms(s) {
+  if (!/[a-z]/.test(s) || /[,=<>≤≥]/.test(s)) return null;
+  let d = 0, cur = '', out = [];
+  for (const ch of s) { if (ch === '(') d++; if (ch === ')') d--; if (d === 0 && (ch === '+' || ch === '-') && cur) { out.push(cur); cur = ''; } cur += ch; }
+  out.push(cur);
+  return out.map((t) => (/^[+-]/.test(t) ? t : '+' + t)).sort().join('');
+}
 function judgeCanon(a, b) {
   if (a === b) return 'ok';
+  { const ta = terms(a), tb = terms(b); if (ta && tb && ta === tb) return 'ok'; }
   const ta = a.split(','), tb = b.split(',');
   if (ta.length === tb.length && [...ta].sort().join(',') === [...tb].sort().join(',')) return 'ok';
   if (a.replace(/,/g, '') === b.replace(/,/g, '')) return 'ok';
@@ -104,7 +210,15 @@ export function judgeOne(ans, input) {
   const a = canon(ans);
   const tries = [canon(raw), canon(raw, false), canon(raw.replace(/(\d)\s*\/\s*(\d)/g, '$1/$2'))];
   const rs = tries.map((b) => judgeCanon(a, b));
-  return rs.includes('ok') ? 'ok' : rs.includes('chk') ? 'chk' : 'bad';
+  if (rs.includes('ok')) return 'ok';
+  if (rs.includes('chk')) return 'chk';
+  // 대분수를 붙여 쓴 실수(11/4 → 1 1/4)는 틀림으로 세지 않고 다시 쓰게 함
+  if (/\d\s*(?:와|과|\s)\s*\d+\s*\/\s*\d+/.test(String(ans)) && /(^|[\s,])\d{2,}\s*\/\s*\d+/.test(raw)) {
+    const fixes = new Set();
+    raw.replace(/(^|[\s,])(\d{2,})\s*\/\s*(\d+)/g, (m, pre, n, d) => { for (let k = 1; k < n.length; k++) fixes.add(raw.replace(m, () => pre + n.slice(0, k) + ' ' + n.slice(k) + '/' + d)); return m; });
+    for (const f of fixes) if (judgeCanon(a, canon(f)) === 'ok') return 'fmt';
+  }
+  return 'bad';
 }
 
 // 한 문제(여러 칸일 수 있음)의 입력 칸 정보
@@ -114,10 +228,12 @@ export function partsOf(ans) {
 // 한 문제 채점: inputs = 칸별 입력 배열. 부모 확인 칸은 건너뜀
 export function judge(ans, inputs = []) {
   const ps = partsOf(ans);
-  const res = ps.map((p, i) => (p.hold ? 'hold' : judgeOne(p.v, inputs[i] || '')));
+  const flat = (x, p) => (Array.isArray(x) ? joinCells(p.v, x) : String(x || ''));
+  const res = ps.map((p, i) => (p.hold ? 'hold' : judgeOne(p.v, flat(inputs[i], p))));
   const graded = res.filter((r) => r !== 'hold');
   if (!graded.length) return { st: 'hold', res };
   if (graded.every((r) => r === '')) return { st: '', res };
+  if (graded.some((r) => r === 'fmt')) return { st: 'fmt', res };
   if (graded.some((r) => r === '' || r === 'bad')) return { st: 'bad', res };
   if (graded.some((r) => r === 'chk')) return { st: 'chk', res };
   return { st: 'ok', res };

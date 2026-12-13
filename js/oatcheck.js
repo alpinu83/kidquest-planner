@@ -1,4 +1,4 @@
-// 답 입력 채점 (v2.16.0)
+// 답 입력 채점 (v2.16.0, ①② 칸별 채점 v2.16.3)
 // 수학 숙제를 다 풀고 완료를 누르면 문제별 답을 입력 → 바로 맞음/틀림 (정답은 안 보여줌)
 // - 틀린 문제는 그날 다시 풀어 고쳐 적기, 같은 문제 3번 틀리면 입력 잠금 → 아빠 확인
 // - 입력한 문제가 모두 맞아야(또는 아빠 확인으로 넘어가야) 숙제 완료
@@ -10,7 +10,7 @@
 //   q/{문제키} = { i: [칸별 입력], n: 채점 횟수, st: ok|bad|chk|lock, w: 처음에 틀렸는지 }
 import * as db from './store.js';
 import * as O from './oat.js';
-import { partsOf, judge } from './answer.js';
+import { partsOf, judge, cellsOf, shapeHint, cellKind, koCell, cellFill } from './answer.js';
 import { uid } from './util.js';
 
 export const MAX_TRIES = 3;
@@ -47,11 +47,27 @@ export async function sheetFor(t) {
     b.wide = same(base[`p${f - 1}`], b.tbl) || same(base[`p${l + 1}`], b.tbl);
     b.qs = Object.keys(b.tbl).sort((x, y) => (parseInt(x, 10) - parseInt(y, 10)) || String(x).localeCompare(String(y)))
       .map((no) => ({ key: `${f}_${String(no).replace(/[.#$\[\]\/\s]/g, '')}`, no, ans: String(b.tbl[no]), parts: partsOf(b.tbl[no]) }));
-    b.qs.forEach((q) => { q.hold = q.parts.every((p) => p.hold); q.why = q.hold ? q.parts[0].hold : ''; });
+    // ①②③ · (1)(2)처럼 나뉜 문제는 칸마다 따로 채점 (안 적은 칸은 틀림이 아니라 안 푼 문제)
+    b.qs = b.qs.flatMap((q) => (q.parts.length >= 2 && q.parts.every((p) => p.lab)
+      ? q.parts.map((p, i) => ({ key: `${q.key}_${i + 1}`, no: q.no, sub: p.lab, ans: p.v, parts: [{ lab: '', v: p.v, hold: p.hold }] }))
+      : [q]));
+    b.qs.forEach((q) => {
+      q.hold = q.parts.every((p) => p.hold); q.why = q.hold ? q.parts[0].hold : '';
+      // 쉼표로 나뉜 답은 작은 칸 여러 개로, 칸마다 답 모양(대분수·분수…) 안내
+      q.parts.forEach((p) => {
+        if (p.hold) return;
+        const c = cellsOf(p.v) || { head: '', cells: [{ lab: '', sep: '', v: p.v }] };
+        p.head = c.head;
+        p.cells = c.cells.map((x) => ({ lab: x.lab, sep: x.sep, kind: cellKind(x.v), hint: shapeHint(x.v), ko: koCell(x.v) }));
+      });
+    });
     delete b.tbl;
   }
   return { book: info.book, part: info.part, pages: info.pages, blocks };
 }
+
+// 화면에 보이는 문제 이름: 4번 ②
+export const nm = (it) => `${it.no}번${it.sub ? ' ' + it.sub : ''}`;
 
 // rng = { 블록 첫쪽: [시작 index, 끝 index] } 단원 묶음에서 오늘 푼 번호 범위 (없으면 전부)
 export const inRange = (b, i, rng) => { const r = rng && rng[b.from]; return !r || (i >= r[0] && i <= r[1]); };
@@ -64,15 +80,29 @@ export function gradeRound(sheet, q0, inputs, rng = null) {
     if (it.hold) continue;
     const cur = q[it.key] || {};
     if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
-    const inp = (inputs[it.key] || []).map((v) => String(v || ''));
+    const inp = (inputs[it.key] || []).map((v) => (Array.isArray(v) ? v.map((x) => String(x || '')) : String(v || '')));
     const j = judge(it.ans, inp);
-    if (j.st === '' || j.st === 'hold') { if (cur.n) q[it.key] = { ...cur, i: inp }; continue; }
+    if (j.st === '' || j.st === 'hold' || j.st === 'fmt') { if (cur.n) q[it.key] = { ...cur, i: inp }; continue; }
     const n = (Number(cur.n) || 0) + 1;
     let st = j.st;
     if (st === 'bad' && n >= MAX_TRIES) st = 'lock';
     q[it.key] = { i: inp, n, st, r: j.res, w: !!cur.w || (n === 1 && st !== 'ok' && st !== 'chk') };
   }
   return q;
+}
+
+// 채점 전에 걸러낼 실수: 작은 칸 일부만 적음(part) · 대분수를 붙여 씀(fmt) → 기회 안 줄임
+export function precheck(sheet, q0, inputs, rng = null) {
+  const out = { part: [], fmt: [] };
+  for (const it of allQs(sheet, rng)) {
+    if (it.hold) continue;
+    const cur = (q0 || {})[it.key] || {};
+    if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
+    const inp = inputs[it.key] || [];
+    if (it.parts.some((p, i) => { if (!p.cells || !Array.isArray(inp[i])) return false; const st = p.cells.map((m, c) => cellFill(m.kind, inp[i][c])); return st.some(Boolean) && st.some((x) => x !== 'full'); })) { out.part.push(it); continue; }
+    if (judge(it.ans, inp).st === 'fmt') out.fmt.push(it);
+  }
+  return out;
 }
 
 export function summary(sheet, q = {}, rng = null) {
@@ -102,7 +132,7 @@ export function passCheck(kidId, date, t, sheet, q, rng = null) {
   const s = summary(sheet, q, rng);
   const kid = { id: kidId, ...((S().kids || {})[kidId] || {}) };
   const hasPhoto = O.pagesFor(kid, date, t.id).length > 0;
-  const wrong = s.wrong.map((it) => ({ key: it.key, no: String(it.no), page: it.block.from, pages: it.block.label }));
+  const wrong = s.wrong.map((it) => ({ key: it.key, no: String(it.no), sub: it.sub || null, page: it.block.from, pages: it.block.label }));
   const ups = {
     [base(kidId, date, t.id)]: {
       ...(checkOf(kid, date, t.id) || {}), ...head(t, sheet), at: (checkOf(kid, date, t.id) || {}).at || Date.now(), upd: Date.now(),
@@ -110,7 +140,10 @@ export function passCheck(kidId, date, t, sheet, q, rng = null) {
     }
   };
   if (!hasPhoto) {
+    const seen = new Set(); // 같은 번호의 ①② 둘 다 틀려도 오답노트에는 한 문제로
     for (const w of wrong) {
+      if (seen.has(w.page + '_' + w.no)) continue;
+      seen.add(w.page + '_' + w.no);
       const oid = uid('oq');
       ups[`kids/${kidId}/oat/items/${oid}`] = {
         id: oid, at: Date.now(), date, book: sheet.book || '', part: sheet.part || '', page: w.page, pages: w.pages, no: O.normNo(w.no), media: null, from: `chk_${date}_${t.id}`,
