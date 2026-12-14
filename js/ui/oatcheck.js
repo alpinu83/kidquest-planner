@@ -109,6 +109,13 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   }
   useEffect(() => { if (pen && !focus.current) setTimeout(() => { if (!focus.current) { const el = fields().find((x) => !x.value.trim()); if (el) { focus.current = addr(el); setFk(el.dataset.k); } } }, 50); }, [pen]);
   const filled = (v) => (Array.isArray(v) ? v.some((x) => String(x || '').trim()) : !!String(v || '').trim());
+  // 적어 놓고 채점 안 한 답이 있으면 닫기 전에 한 번 묻기 (손바닥·실수로 닫혀 답이 사라지지 않게)
+  function closeSafe() {
+    const cur = inpRef.current || inp;
+    const pend = Object.entries(cur).some(([k, v]) => (v || []).some(filled) && JSON.stringify(v) !== JSON.stringify((q[k] || {}).i || []));
+    if (pend && !confirm('적어 놓은 답이 지워져요. 채점 창을 닫을까요?')) return;
+    onClose();
+  }
   async function readPhotos(files) {
     const list = [...(files || [])].slice(0, 4);
     if (!list.length) return;
@@ -126,20 +133,20 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       const guesses = Object.entries(r.guess || {});
       setInp((o) => {
         const n = { ...o };
-        for (const [key, v] of [...got, ...guesses]) if (!(o[key] || []).some(filled)) n[key] = v;
+        for (const [key, v] of got) if (!(o[key] || []).some(filled)) n[key] = v; // 확실하지 않은 값(guess)은 넣지 않음: AI가 아이 답을 고쳐 읽는 일이 있어서 (예: 범위 순서를 바꿈)
         return n;
       });
       setAiK((m) => {
         const n = { ...m };
         for (const [key] of got) n[key] = 'read';
-        for (const [key] of guesses) if (n[key] !== 'read') n[key] = 'guess';
+        for (const [key] of guesses) if (n[key] !== 'read') n[key] = 'miss';
         for (const key of r.miss || []) if (!n[key]) n[key] = 'miss';
         return n;
       });
       if (r.img) {
-        for (const [key] of [...got, ...guesses]) aiImgRef.current.set(key, r.img);
+        for (const [key] of got) aiImgRef.current.set(key, r.img);
       }
-      nRead += got.length; nGuess += guesses.length; (r.miss || []).forEach((x) => miss.add(x));
+      nRead += got.length; guesses.forEach(([key]) => miss.add(key)); (r.miss || []).forEach((x) => miss.add(x));
     }
     setAiBusy('');
     if (err) {
@@ -191,17 +198,13 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
           if (vr.unsure && vr.unsure.length) unsureKeys.push(...vr.unsure);
         }
       }
-      // 글씨가 모호해 판독 불가한 문제는 이번 채점에서 제외(기회 차감 안 함) → 아이가 직접 확인
+      // 다시 읽은 값으로 아이 답을 바꾸거나 다시 채점하지 않음 (AI가 틀린 답을 맞는 답으로 고쳐 읽는 일이 있었음: 응용 5-1 32번 "4,5,6" → "4, 5")
+      // 다시 읽은 값이 칸에 있는 값과 다르면 = 사진을 잘못 읽었을 수 있음 → 이번 채점에서 빼고(기회 안 줄어요) 아이가 책 보고 직접 적게 함
+      const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+      for (const [k, v] of Object.entries(patched)) if (!same(v, use[k])) unsureKeys.push(k);
+      // 글씨가 모호해 판독 불가한 문제·다시 읽은 값이 다른 문제는 이번 채점에서 제외(기회 차감 안 함) → 아이가 직접 확인
       for (const k of unsureKeys) delete use[k];
-      const pKeys = Object.keys(patched);
-      if (pKeys.length) {
-        for (const k of pKeys) use[k] = patched[k];
-        setInp((o) => ({ ...o, ...patched }));
-      }
-      if (pKeys.length || unsureKeys.length) {
-        nq = OC.gradeRound(sheet, q, use, rng);
-        fixedN = pKeys.filter((k) => nq[k] && nq[k].st === 'ok').length;
-      }
+      if (unsureKeys.length) nq = OC.gradeRound(sheet, q, use, rng);
       if (unsureKeys.length) {
         setAiK((m) => { const n = { ...m }; for (const k of unsureKeys) n[k] = 'guess'; return n; });
       }
@@ -298,7 +301,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       </div>`; })}</div>
     </div>`;
   const groupsOf = (list) => list.reduce((g, it) => { const l = g[g.length - 1]; if (it.sub && l && l[0].sub && l[0].no === it.no) l.push(it); else g.push([it]); return g; }, []);
-  return html`<${Modal} title="채점" icon="Memo" wide=${true} onClose=${onClose}>
+  return html`<${Modal} title="채점" icon="Memo" wide=${true} keep=${true} onClose=${closeSafe}>
     <div class="stack" style="gap:10px" ref=${box}>
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
@@ -309,6 +312,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
         <input ref=${fileRef} type="file" accept="image/*" capture="environment" style="display:none" onChange=${(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; readPhotos(f); }} />
       </div>`}
       <div class="row wrap" style="gap:4px;align-items:center;position:sticky;top:-24px;z-index:3;background:#fff;padding:6px 0;border-bottom:1px solid var(--line)">
+        ${ai && ai.on && html`<button class="btn sm primary" style="height:30px;padding:0 10px;font-weight:800" disabled=${!!aiBusy} title="사진 찍어서 답 읽기 (스크롤해도 늘 보여요)" onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${15} />${aiBusy ? '읽는 중…' : Object.values(aiK || {}).some((v) => v === 'read' || v === 'guess') ? '다음 쪽 찍기' : '사진 찍기'}</button>`}
         <span class="tiny muted">오늘 문제 ${sheet.blocks.reduce((n, b) => n + shown(b).length, 0)}칸 · 눌러서 이동</span>
         ${sheet.blocks.flatMap((b) => shown(b)).map((it) => { const c = q[it.key] || {}; const ui = ST_UI[c.st]; const has = (inp[it.key] || []).some(filled); return html`<button key=${it.key} class="btn sm" style=${`height:30px;padding:0 8px;font-weight:700;color:${ui ? ui.c : it.hold ? '#9A6100' : '#334155'};background:${ui ? ui.bg : it.hold ? '#FFFBEB' : has ? '#EEF2FF' : '#fff'};border-color:${ui ? ui.c + '55' : 'var(--line)'}`} onClick=${() => jump(it)}>${it.no}${it.sub || ''}${c.st === 'ok' ? ' ✓' : c.st === 'bad' ? ' ✗' : it.hold ? ' 아빠' : ''}</button>`; })}
       </div>

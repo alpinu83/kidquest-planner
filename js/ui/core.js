@@ -60,13 +60,14 @@ export function Bar({ pct = 0, kind = '' }) {
   return html`<div class=${'bar ' + kind}><i style=${`width:${Math.max(0, Math.min(100, pct))}%`}></i></div>`;
 }
 
-export function Modal({ title, onClose, wide = false, children, icon }) {
+// keep: 바깥(어두운 곳)을 눌러도 안 닫힘 (손으로 쓰는 창에서 손바닥이 닿아도 닫히지 않게)
+export function Modal({ title, onClose, wide = false, children, icon, keep = false }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  return html`<div class="overlay" onClick=${(e) => e.target === e.currentTarget && onClose && onClose()}>
+  return html`<div class="overlay" onClick=${(e) => !keep && e.target === e.currentTarget && onClose && onClose()}>
     <div class=${'modal' + (wide ? ' wide' : '')} role="dialog" aria-label=${title}>
       <div class="modal-h">
         ${icon && html`<${Emo} name=${icon} size=${34} />`}
