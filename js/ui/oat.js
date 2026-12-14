@@ -90,37 +90,110 @@ export function OatCapture({ kid, date, task, onDone, onClose }) {
 }
 
 // ---------- 2) 틀린 문제 고르기 ----------
+// 손가락으로 네모를 그린 뒤, 빨간 점 4개를 문제 네 귀퉁이에 맞추면 비뚤어진 사진도 반듯하게 펴서 저장 (스캔본처럼)
+const rectQ = (b) => [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]; // 왼쪽위 · 오른쪽위 · 오른쪽아래 · 왼쪽아래
+const quadOf = (b) => (b && b.q) || (b ? rectQ(b) : null);
 function BoxImage({ src, box, setBox }) {
   const ref = useRef(null);
-  const st = useRef(null);
+  const st = useRef(null); // 새 네모 그리는 중: 시작점
+  const drag = useRef(-1); // 귀퉁이 점 옮기는 중: 0~3
   const clamp = (v) => Math.max(0, Math.min(1, v));
   const rel = (e) => { const r = ref.current.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)]; };
-  function down(e) { e.preventDefault(); ref.current.setPointerCapture(e.pointerId); st.current = rel(e); setBox({ x: st.current[0], y: st.current[1], w: 0, h: 0 }); }
+  function down(e) {
+    e.preventDefault(); ref.current.setPointerCapture(e.pointerId);
+    const h = e.target && e.target.dataset ? e.target.dataset.h : undefined;
+    if (h !== undefined && box) { drag.current = Number(h); return; }
+    st.current = rel(e); setBox({ x: st.current[0], y: st.current[1], w: 0, h: 0 });
+  }
   function move(e) {
+    if (drag.current >= 0) { const p = rel(e); const i = drag.current; setBox((b) => { if (!b) return b; const q = quadOf(b).map((x) => [...x]); q[i] = p; return { ...b, q }; }); return; }
     if (!st.current) return;
     const [x, y] = rel(e); const [sx, sy] = st.current;
     setBox({ x: Math.min(x, sx), y: Math.min(y, sy), w: Math.abs(x - sx), h: Math.abs(y - sy) });
   }
-  function up() { st.current = null; setBox((b) => (b && b.w > 0.03 && b.h > 0.015 ? b : null)); }
+  function up() {
+    if (drag.current >= 0) { drag.current = -1; return; }
+    if (!st.current) return;
+    st.current = null; setBox((b) => (b && b.w > 0.03 && b.h > 0.015 ? { ...b, q: rectQ(b) } : null));
+  }
+  const q = quadOf(box);
   return html`<div ref=${ref} style="position:relative;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:12px;overflow:hidden;border:1px solid var(--line)"
       onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
     <img src=${src} alt="쪽 사진" draggable="false" style="display:block;width:100%;pointer-events:none" />
-    ${box && html`<div style=${`position:absolute;left:${box.x * 100}%;top:${box.y * 100}%;width:${box.w * 100}%;height:${box.h * 100}%;border:3px solid #E11D48;background:rgba(225,29,72,.10);border-radius:6px;box-shadow:0 0 0 9999px rgba(0,0,0,.18)`}></div>`}
+    ${q && html`<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">
+      <path fill="rgba(0,0,0,.22)" fill-rule="evenodd" d=${`M0 0H100V100H0Z M${q.map((p) => `${p[0] * 100} ${p[1] * 100}`).join(' L')} Z`} />
+      <polygon points=${q.map((p) => `${p[0] * 100},${p[1] * 100}`).join(' ')} fill="rgba(225,29,72,.08)" stroke="#E11D48" stroke-width="0.6" vector-effect="non-scaling-stroke" style="stroke-width:3px" />
+    </svg>`}
+    ${box && box.q && q.map((p, i) => html`<div key=${i} data-h=${i} title="귀퉁이를 끌어서 맞춰요" style=${`position:absolute;left:${p[0] * 100}%;top:${p[1] * 100}%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:rgba(225,29,72,.85);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);touch-action:none`}></div>`)}
   </div>`;
 }
+// 네 귀퉁이(사진 비율 0~1)를 반듯한 직사각형으로 펴기 → 배경을 하얗게, 글씨를 진하게 → JPEG
 async function cropData(src, b, maxW = 1400) {
   const im = new Image();
   im.src = src;
   await im.decode();
-  const sx = Math.round(b.x * im.naturalWidth), sy = Math.round(b.y * im.naturalHeight);
-  const sw = Math.max(8, Math.round(b.w * im.naturalWidth)), sh = Math.max(8, Math.round(b.h * im.naturalHeight));
-  const sc = Math.min(1, maxW / sw);
-  const c = document.createElement('canvas');
-  c.width = Math.round(sw * sc); c.height = Math.round(sh * sc);
+  const W0 = im.naturalWidth, H0 = im.naturalHeight;
+  const q = quadOf(b).map(([x, y]) => [x * W0, y * H0]);
+  const dist = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1]);
+  let w = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), h = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
+  const sc = Math.min(1.5, maxW / w, 1800 / h);
+  w = Math.max(8, Math.round(w * sc)); h = Math.max(8, Math.round(h * sc));
+  const sc0 = document.createElement('canvas'); sc0.width = W0; sc0.height = H0;
+  const s0 = sc0.getContext('2d'); s0.fillStyle = '#fff'; s0.fillRect(0, 0, W0, H0); s0.drawImage(im, 0, 0);
+  const S = s0.getImageData(0, 0, W0, H0).data;
+  // 단위 사각형 → 네 귀퉁이 (투시 변환)
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1 || 1e-9;
+  const g = (dx3 * dy2 - dx2 * dy3) / den, hh = (dx1 * dy3 - dx3 * dy1) / den;
+  const a = x1 - x0 + g * x1, bb = x3 - x0 + hh * x3, d = y1 - y0 + g * y1, e = y3 - y0 + hh * y3;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(im, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.8);
+  const out = ctx.createImageData(w, h); const D = out.data;
+  for (let j = 0; j < h; j++) {
+    const v = (j + 0.5) / h;
+    for (let i = 0; i < w; i++) {
+      const u = (i + 0.5) / w, z = g * u + hh * v + 1;
+      let sx = (a * u + bb * v + x0) / z - 0.5, sy = (d * u + e * v + y0) / z - 0.5;
+      sx = Math.max(0, Math.min(W0 - 1.001, sx)); sy = Math.max(0, Math.min(H0 - 1.001, sy));
+      const ix = sx | 0, iy = sy | 0, fx = sx - ix, fy = sy - iy;
+      const p = (iy * W0 + ix) * 4, p2 = p + W0 * 4, o = (j * w + i) * 4;
+      for (let k = 0; k < 3; k++) D[o + k] = (S[p + k] * (1 - fx) + S[p + 4 + k] * fx) * (1 - fy) + (S[p2 + k] * (1 - fx) + S[p2 + 4 + k] * fx) * fy;
+      D[o + 3] = 255;
+    }
+  }
+  whiten(D, w, h);
+  ctx.putImageData(out, 0, 0);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+// 그림자·누런 빛 없애기: 칸마다 가장 밝은 색(종이색)을 찾아 그 색으로 나눔 → 종이는 하얗게, 글씨는 진하게 (색칠한 그림은 색 유지)
+function whiten(D, w, h) {
+  const cell = Math.max(12, Math.round(Math.max(w, h) / 48));
+  const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
+  let bg = new Float32Array(gw * gh * 3);
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    const m = [0, 0, 0];
+    for (let y = gy * cell; y < Math.min(h, (gy + 1) * cell); y += 2) for (let x = gx * cell; x < Math.min(w, (gx + 1) * cell); x += 2) {
+      const p = (y * w + x) * 4; for (let k = 0; k < 3; k++) if (D[p + k] > m[k]) m[k] = D[p + k];
+    }
+    for (let k = 0; k < 3; k++) bg[(gy * gw + gx) * 3 + k] = m[k];
+  }
+  // 이웃 칸과 비교해 큰 값(글씨만 있는 칸 보정) → 부드럽게
+  const pass = (fn) => { const n = new Float32Array(bg.length); for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) for (let k = 0; k < 3; k++) { const vs = []; for (let yy = Math.max(0, gy - 1); yy <= Math.min(gh - 1, gy + 1); yy++) for (let xx = Math.max(0, gx - 1); xx <= Math.min(gw - 1, gx + 1); xx++) vs.push(bg[(yy * gw + xx) * 3 + k]); n[(gy * gw + gx) * 3 + k] = fn(vs); } bg = n; };
+  pass((vs) => Math.max(...vs)); pass((vs) => vs.reduce((s, x) => s + x, 0) / vs.length);
+  for (let y = 0; y < h; y++) {
+    const gyf = Math.max(0, Math.min(gh - 1.001, (y + 0.5) / cell - 0.5)), gy = gyf | 0, fy = gyf - gy, gy2 = Math.min(gh - 1, gy + 1);
+    for (let x = 0; x < w; x++) {
+      const gxf = Math.max(0, Math.min(gw - 1.001, (x + 0.5) / cell - 0.5)), gx = gxf | 0, fx = gxf - gx, gx2 = Math.min(gw - 1, gx + 1);
+      const p = (y * w + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        const b0 = bg[(gy * gw + gx) * 3 + k] * (1 - fx) + bg[(gy * gw + gx2) * 3 + k] * fx, b1 = bg[(gy2 * gw + gx) * 3 + k] * (1 - fx) + bg[(gy2 * gw + gx2) * 3 + k] * fx;
+        let t = D[p + k] / Math.max(40, b0 * (1 - fy) + b1 * fy);
+        t = t >= 0.93 ? 1 : Math.pow(t / 0.93, 1.6);
+        D[p + k] = Math.round(Math.min(1, t) * 255);
+      }
+    }
+  }
 }
 
 export function OatPicker({ kid, page, by, onClose, hint = null }) {
@@ -130,6 +203,8 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
   const [no, setNo] = useState('');
   const [own, setOwn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pv, setPv] = useState(null); // 펴서 본 미리보기
+  useEffect(() => { setPv(null); }, [box]);
   const live = O.pagesOf(kid).find((p) => p.id === page.id) || page;
   const saved = O.itemsFromPage(kid, page.id);
   async function save() {
@@ -142,7 +217,7 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
       await O.addItem(kid.id, page, { pageNo: pg, no, dataUrl: url, parentMade: own, by });
       sfx('good'); vibrate(10);
       toast(`${pg}쪽 ${O.normNo(no)}번을 오답노트에 넣었어요`, 'Memo');
-      setBox(null); setNo(''); setOwn(false);
+      setBox(null); setNo(''); setOwn(false); setPv(null);
     } catch (_) {
       toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요', 'Thinking face');
     }
@@ -157,8 +232,10 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
     <div class="stack" style="gap:12px">
       <div class="small"><b>${page.book}${page.part ? ' · ' + page.part : ''}</b> <span class="muted">${md(page.date)} 숙제 · ${page.title}</span></div>
       ${hint && hint.length > 0 && html`<div class="row wrap" style="gap:6px;align-items:center"><b class="small">넣을 문제</b>${hint.map((w) => { const did = saved.some((it) => O.normNo(it.no) === O.normNo(w.no)); return html`<button key=${w.key} class=${'btn sm' + (did ? '' : ' primary')} style="height:32px" disabled=${did} onClick=${() => setNo(String(w.no))}>${did ? '✓ ' : ''}${w.no}번${w.pages && page.pages && page.pages.length > 1 ? ` (${w.pages})` : ''}</button>`; })}</div>`}
-      <div class="tip small"><${Emo} name="Thinking face" size=${20} /><div>채점이 끝난 교재를 보면서, 틀린 문제를 사진에서 <b>손가락으로 끌어 네모로</b> 감싸요. 문제 글과 그림이 다 들어가게 해 주세요.</div></div>
+      <div class="tip small"><${Emo} name="Thinking face" size=${20} /><div>채점이 끝난 교재를 보면서, 틀린 문제를 사진에서 <b>손가락으로 끌어 네모로</b> 감싸요. 그다음 <b>빨간 점 4개를 문제 네 귀퉁이에</b> 맞추면 비뚤어진 사진도 반듯하게 펴져요. 문제 글과 그림이 다 들어가게 해 주세요.</div></div>
       ${src ? html`<${BoxImage} src=${src} box=${box} setBox=${setBox} />` : html`<${Pic} id=${null} />`}
+      ${box && box.q && html`<div class="row wrap" style="gap:8px;align-items:center"><button class="btn sm" onClick=${async () => { try { setPv(await cropData(src, box)); } catch (_) { toast('미리보기를 만들지 못했어요', 'Thinking face'); } }}><${Icon} name="image" size=${16} />반듯하게 펴서 보기</button><span class="tiny muted">오답노트에는 이렇게 들어가요</span></div>`}
+      ${pv && html`<img src=${pv} alt="펴서 본 문제" style="display:block;max-width:100%;max-height:46vh;object-fit:contain;border-radius:10px;border:2px solid #15803D;background:#fff" />`}
       <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
         ${box && saved.length === 0 && html`<div class="tiny muted">네모를 다시 그리면 바뀌어요</div>`}
         <div class="row wrap" style="gap:6px;align-items:center"><b class="small" style="min-width:34px">쪽</b>
