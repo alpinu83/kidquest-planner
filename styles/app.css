@@ -203,6 +203,13 @@ h1, h2, h3, h4, p { margin: 0; }
 /* ---------- Task list ---------- */
 .task { display: flex; align-items: center; gap: 14px; padding: 14px 14px; border-radius: 16px; border: 1px solid var(--line); background: #fff; transition: background .25s, opacity .25s, transform .2s; }
 .task + .task { margin-top: 8px; }
+/* 칸이 좁으면(아이패드 세로 등) 제목은 한 줄 전체, 버튼은 아래 줄로 · 제목이 한 글자씩 세로로 찌그러지지 않게 */
+.task { flex-wrap: wrap; row-gap: 8px; container-type: inline-size; }
+.task > .grow { flex: 1 1 0; min-width: 0; }
+@container (max-width: 520px) {
+  .task > .grow { flex: 1 1 calc(100% - 60px); }
+  .task > .grow + * { margin-left: 54px; }
+}
 .task.done { background: var(--surface-2); }
 .task.done .task-title { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(0,0,0,.25); }
 .check {
