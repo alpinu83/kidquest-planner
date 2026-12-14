@@ -354,6 +354,7 @@ async function runFamily(fam, env, opt = {}) {
 // Secret: GEMINI_KEY (구독 Pro 크레딧 키, 1순위) · GEMINI_KEY_FREE (무료 키, 백업) · 선택 변수: GEMINI_MODEL, GEMINI_MODEL_FREE, AI_DAILY_MAX (가족당 하루 최대, 기본 150)
 // 요청: POST /ai/status  {family}  → {on, max, used}
 //       POST /ai/read    본문 = 메타 JSON 한 줄 + "\n" + JPEG base64  → {ok, items:[{key, cells:[…], sure}], model}
+//       POST /ai/locate  풀기 전 쪽 사진에서 틀린 문제 번호의 위치 찾기 (오답노트 사진 자르기용) → {ok, items:[{no, found, box:[위,왼,아래,오른 0~1000], cut}], model}
 const AI_KINDS = { mixed: '대분수 (예: 2 1/4)', frac: '분수 (예: 3/4)', coord: '좌표 (예: (3,-2))', sign: '부등호 하나 (<, =, >)', num: '수', text: '수·식·글자·기호' };
 const aiFamOk = (fam, env) => String(env.FAMILY_CODE || '').split(',').map((s) => s.trim()).includes(fam);
 const aiToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -406,6 +407,36 @@ function aiVerifyPrompt(meta) {
     '정밀 재판독 목록:',
     lines
   ].join('\n');
+}
+
+// 오답노트용: 인쇄된 문제 번호로 문제 범위 찾기 (손글씨·답은 안 읽음)
+function aiLocatePrompt(meta) {
+  const nos = (meta.nos || []).slice(0, 30).map((n) => String(n)).join(', ');
+  return [
+    '이 사진은 한국 수학 문제집의 한 쪽 또는 펼친 두 쪽입니다 (아이가 풀기 전에 찍은 사진).',
+    `책: ${meta.book || ''} ${meta.pages ? '· 쪽: ' + meta.pages : ''}`,
+    `찾을 문제 번호: ${nos}`,
+    '할 일: 각 번호의 문제가 사진 어디에 있는지 찾아 영역을 알려 주세요.',
+    '규칙:',
+    '1. 문제 번호는 인쇄된 번호입니다. "05", "5", "5.", "05번"처럼 앞의 0이나 점이 있어도 같은 번호로 봅니다. 쪽 번호·그림 속 숫자·보기 번호(①②)와 헷갈리지 마세요.',
+    '2. 영역은 그 문제의 번호부터 문제 글, 식, 보기, 그림, 표, 답 칸까지 그 문제에 속한 것을 모두 덮어야 합니다. 그림이 잘리지 않게 하세요.',
+    '3. 바로 다음 문제 번호나 옆 단(왼쪽·오른쪽 칸)의 다른 문제는 넣지 마세요. 문제 사이 여백은 조금 넣어도 됩니다.',
+    '4. box는 [위, 왼쪽, 아래, 오른쪽] 순서이고, 사진 전체를 0~1000으로 본 좌표입니다.',
+    '5. 사진에 그 번호가 없으면 found=false. 문제 일부가 사진 밖으로 잘려 있으면 보이는 부분만 box로 주고 cut=true.',
+    '6. 문제를 풀거나 내용을 옮겨 적지 마세요. 위치만 알려 주세요.'
+  ].join('\n');
+}
+async function aiLocate(meta, img, env) {
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { no: { type: 'STRING' }, found: { type: 'BOOLEAN' }, box: { type: 'ARRAY', items: { type: 'INTEGER' } }, cut: { type: 'BOOLEAN' } }, required: ['no', 'found'] } } }, required: ['items'] };
+  const r = await aiCall(aiLocatePrompt(meta), schema, img, env, { budget: 60000 });
+  if (!r.ok) return r;
+  const ok4 = (b) => Array.isArray(b) && b.length === 4 && b.every((v) => Number.isFinite(Number(v)));
+  const items = (r.out.items || []).filter((x) => x && x.no != null).map((x) => {
+    const b = ok4(x.box) ? x.box.map((v) => Math.max(0, Math.min(1000, Math.round(Number(v))))) : null;
+    const good = !!x.found && !!b && b[2] > b[0] && b[3] > b[1];
+    return { no: String(x.no).slice(0, 12), found: good, box: good ? b : null, cut: !!x.cut };
+  });
+  return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
 }
 
 async function aiUse(fam, add) {
@@ -502,13 +533,19 @@ async function aiRoute(req, env, path) {
     const u = await aiUse(fam);
     return json({ on: !!(env.GEMINI_KEY || env.GEMINI_KEY_FREE), pro: !!env.GEMINI_KEY, free: !!env.GEMINI_KEY_FREE, max, used: Number(u.n) || 0 });
   }
-  if (path !== '/ai/read' && path !== '/ai/verify') return json({ error: 'path' }, 404);
+  if (path !== '/ai/read' && path !== '/ai/verify' && path !== '/ai/locate') return json({ error: 'path' }, 404);
   if (!env.GEMINI_KEY && !env.GEMINI_KEY_FREE) return json({ error: 'off' });
   const img = nl < 0 ? '' : text.slice(nl + 1).replace(/^data:image\/\w+;base64,/, '').trim();
   if (img.length < 1000) return json({ error: 'noimg' }, 400);
   if (img.length > 6000000) return json({ error: 'big' }, 413);
   const u = await aiUse(fam);
   if ((Number(u.n) || 0) >= max) return json({ error: 'limit', max });
+  if (path === '/ai/locate') {
+    const r = await aiLocate(meta, img, env);
+    await aiUse(fam, r.ok ? { n: 1, locate: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/locateLast', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', error: r.error || '', nos: (meta.nos || []).slice(0, 30), found: (r.items || []).filter((x) => x.found).length }); } catch (_) {}
+    return json(r);
+  }
   if (path === '/ai/verify') {
     const r = await aiVerify(meta, img, env);
     await aiUse(fam, r.ok ? { n: 1, verify: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
