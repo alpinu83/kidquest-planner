@@ -4,6 +4,7 @@ import * as O from '../oat.js';
 import * as db from '../store.js';
 import { compressImage, todayKey, addDays, sfx, vibrate } from '../util.js';
 import { DrawPad } from './missions.js';
+import * as AI from '../airead.js';
 
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
 const PARENT_LABEL = '직접 만드는 문제 (답이 여러 개일 수 있어서 부모님이 채점)';
@@ -93,7 +94,7 @@ export function OatCapture({ kid, date, task, onDone, onClose }) {
 // 손가락으로 네모를 그린 뒤, 빨간 점 4개를 문제 네 귀퉁이에 맞추면 비뚤어진 사진도 반듯하게 펴서 저장 (스캔본처럼)
 const rectQ = (b) => [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]; // 왼쪽위 · 오른쪽위 · 오른쪽아래 · 왼쪽아래
 const quadOf = (b) => (b && b.q) || (b ? rectQ(b) : null);
-function BoxImage({ src, box, setBox }) {
+function BoxImage({ src, box, setBox, marks = [], act = '' }) {
   const ref = useRef(null);
   const st = useRef(null); // 새 네모 그리는 중: 시작점
   const drag = useRef(-1); // 귀퉁이 점 옮기는 중: 0~3
@@ -124,6 +125,9 @@ function BoxImage({ src, box, setBox }) {
       <path fill="rgba(0,0,0,.22)" fill-rule="evenodd" d=${`M0 0H100V100H0Z M${q.map((p) => `${p[0] * 100} ${p[1] * 100}`).join(' L')} Z`} />
       <polygon points=${q.map((p) => `${p[0] * 100},${p[1] * 100}`).join(' ')} fill="rgba(225,29,72,.08)" stroke="#E11D48" stroke-width="0.6" vector-effect="non-scaling-stroke" style="stroke-width:3px" />
     </svg>`}
+    ${marks.length > 0 && html`<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">${marks.map((m, i) => html`<polygon key=${i} points=${m.q.map((p) => `${p[0] * 100},${p[1] * 100}`).join(' ')} fill="none" stroke=${m.c} stroke-dasharray=${m.done ? '' : '6 4'} style="stroke-width:2.5px" vector-effect="non-scaling-stroke" />`)}</svg>`}
+    ${marks.map((m, i) => html`<span key=${'l' + i} style=${`position:absolute;left:${m.q[0][0] * 100}%;top:${m.q[0][1] * 100}%;transform:translate(4px,4px);background:${m.c};color:#fff;font-weight:800;font-size:14px;padding:1px 7px;border-radius:6px;pointer-events:none;white-space:nowrap`}>${m.t}</span>`)}
+    ${q && act && html`<span style=${`position:absolute;left:${q[0][0] * 100}%;top:${q[0][1] * 100}%;transform:translate(14px,-105%);background:#E11D48;color:#fff;font-weight:800;font-size:16px;padding:2px 9px;border-radius:7px;pointer-events:none;white-space:nowrap`}>${act}</span>`}
     ${box && box.q && q.map((p, i) => html`<div key=${i} data-h=${i} title="귀퉁이를 끌어서 맞춰요" style=${`position:absolute;left:${p[0] * 100}%;top:${p[1] * 100}%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:rgba(225,29,72,.85);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);touch-action:none`}></div>`)}
   </div>`;
 }
@@ -198,6 +202,11 @@ function whiten(D, w, h) {
 
 export function OatPicker({ kid, page, by, onClose, hint = null }) {
   const src = useMedia(page.id);
+  // 넣을 문제 목록: 통과 직후엔 hint, 홈에서 열면 그 숙제 채점 기록의 '처음 틀린 문제'
+  const wrongs = (() => { const h = hint && hint.length ? hint : ((((kid.oat || {}).checks || {})[page.date] || {})[page.taskId] || {}).wrong || []; return h.filter((w, i, a) => a.findIndex((x) => O.normNo(x.no) === O.normNo(w.no)) === i); })();
+  // AI가 풀기 전 사진에서 틀린 문제 위치를 찾아 네모를 미리 놓아 줌 → 아이는 확인만 ('N번 맞아요')
+  const [auto, setAuto] = useState(null); // null · { busy } · { list:[{no, q, page}], miss:[no], err }
+  const [doneNos, setDoneNos] = useState([]);
   const [box, setBox] = useState(null);
   const [pg, setPg] = useState(page.pages && page.pages.length === 1 ? String(page.pages[0]) : '');
   const [no, setNo] = useState('');
@@ -207,17 +216,47 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
   useEffect(() => { setPv(null); }, [box]);
   const live = O.pagesOf(kid).find((p) => p.id === page.id) || page;
   const saved = O.itemsFromPage(kid, page.id);
+  const isDone = (no) => doneNos.includes(O.normNo(no)) || saved.some((it) => O.normNo(it.no) === O.normNo(no));
+  const pad = (b) => { const [t, l, bt, r] = b.map((v) => v / 1000); const x = Math.max(0, l - 0.012), y = Math.max(0, t - 0.012), x2 = Math.min(1, r + 0.012), y2 = Math.min(1, bt + 0.012); return { x, y, w: x2 - x, h: y2 - y, q: [[x, y], [x2, y], [x2, y2], [x, y2]] }; };
+  const nextAuto = (list, skip = []) => list.find((a) => !isDone(a.no) && !skip.includes(a.no));
+  function goAuto(a) { if (!a) { setBox(null); setNo(''); return; } setBox({ ...a.box }); setNo(String(a.no)); setPv(null); }
+  useEffect(() => {
+    if (!src || auto || !wrongs.length) return;
+    const todo = wrongs.filter((w) => !isDone(w.no));
+    if (!todo.length) return;
+    let on = true;
+    setAuto({ busy: true });
+    (async () => {
+      const st = await AI.aiStatus().catch(() => ({}));
+      if (!st || !st.on) { on && setAuto({ list: [], miss: [], err: 'off' }); return; }
+      const r = await AI.locatePhoto(src, todo.map((w) => String(w.no)), { book: page.book || '', pages: (page.pages || []).join(', ') });
+      if (!on) return;
+      if (!r.ok) { setAuto({ list: [], miss: [], err: r.error || 'fail' }); return; }
+      const by = Object.fromEntries((r.items || []).filter((x) => x.found && x.box).map((x) => [O.normNo(x.no), x]));
+      const list = [], miss = [];
+      for (const w of todo) { const f = by[O.normNo(w.no)]; if (f) list.push({ no: String(w.no), page: w.page, box: pad(f.box), cut: f.cut }); else miss.push(String(w.no)); }
+      setAuto({ list, miss });
+      goAuto(list[0]);
+    })();
+    return () => { on = false; };
+  }, [src]);
+  const autoCur = auto && auto.list && box && box.q ? auto.list.find((a) => O.normNo(a.no) === O.normNo(no)) : null;
+  const marks = auto && auto.list ? auto.list.filter((a) => a !== autoCur).map((a) => ({ q: a.box.q, t: isDone(a.no) ? `${a.no}번 ✓` : `${a.no}번`, c: isDone(a.no) ? '#15803D' : '#64748B', done: isDone(a.no) })) : [];
   async function save() {
     if (!box) return toast('틀린 문제를 손가락으로 끌어서 네모로 감싸 주세요', 'Thinking face');
-    if (!pg) return toast('몇 쪽인지 골라 주세요', 'Thinking face');
+    const pgUse = pg || (autoCur && autoCur.page ? String(autoCur.page) : '');
+    if (!pgUse) return toast('몇 쪽인지 골라 주세요', 'Thinking face');
     if (!O.normNo(no)) return toast('문제 번호를 적어 주세요', 'Thinking face');
     setBusy(true);
     try {
       const url = await cropData(src, box);
-      await O.addItem(kid.id, page, { pageNo: pg, no, dataUrl: url, parentMade: own, by });
+      await O.addItem(kid.id, page, { pageNo: pg || pgUse, no, dataUrl: url, parentMade: own, by });
       sfx('good'); vibrate(10);
-      toast(`${pg}쪽 ${O.normNo(no)}번을 오답노트에 넣었어요`, 'Memo');
-      setBox(null); setNo(''); setOwn(false); setPv(null);
+      toast(`${O.normNo(no)}번 사진을 오답노트에 넣었어요`, 'Memo');
+      const dn = [...doneNos, O.normNo(no)]; setDoneNos(dn);
+      setOwn(false); setPv(null);
+      const nx = auto && auto.list ? auto.list.find((a) => !dn.includes(O.normNo(a.no)) && !saved.some((it) => O.normNo(it.no) === O.normNo(a.no))) : null;
+      if (nx) goAuto(nx); else { setBox(null); setNo(''); }
     } catch (_) {
       toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요', 'Thinking face');
     }
@@ -233,10 +272,14 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
       <div class="small"><b>${page.book}${page.part ? ' · ' + page.part : ''}</b> <span class="muted">${md(page.date)} 숙제 · ${page.title}</span></div>
       ${hint && hint.length > 0 && html`<div class="row wrap" style="gap:6px;align-items:center"><b class="small">넣을 문제</b>${hint.map((w) => { const did = saved.some((it) => O.normNo(it.no) === O.normNo(w.no)); return html`<button key=${w.key} class=${'btn sm' + (did ? '' : ' primary')} style="height:32px" disabled=${did} onClick=${() => setNo(String(w.no))}>${did ? '✓ ' : ''}${w.no}번${w.pages && page.pages && page.pages.length > 1 ? ` (${w.pages})` : ''}</button>`; })}</div>`}
       <div class="tip small"><${Emo} name="Thinking face" size=${20} /><div>채점이 끝난 교재를 보면서, 틀린 문제를 사진에서 <b>손가락으로 끌어 네모로</b> 감싸요. 그다음 <b>빨간 점 4개를 문제 네 귀퉁이에</b> 맞추면 비뚤어진 사진도 반듯하게 펴져요. 문제 글과 그림이 다 들어가게 해 주세요.</div></div>
-      ${src ? html`<${BoxImage} src=${src} box=${box} setBox=${setBox} />` : html`<${Pic} id=${null} />`}
+      ${auto && auto.busy && html`<div class="tip small"><${Emo} name="Eyes" size=${20} /><div>AI가 사진에서 틀린 문제를 찾는 중이에요… (5초쯤)</div></div>`}
+      ${auto && auto.list && auto.list.length > 0 && html`<div class="tip small" style="background:#F0FDF4"><${Emo} name="Eyes" size=${20} /><div>AI가 틀린 문제를 찾아 표시했어요. <b>번호와 범위가 맞는지</b> 보고 <b>맞아요</b>를 눌러요. 그림이 잘렸으면 빨간 점을 끌어서 고쳐요.${auto.miss.length ? html`<br />이 사진에서 못 찾은 문제: <b>${auto.miss.map((n) => n + '번').join(', ')}</b> (다른 사진에 있거나, 직접 네모로 감싸요)` : ''}</div></div>`}
+      ${auto && auto.err && html`<div class="tiny muted">AI로 찾지 못했어요. 손가락으로 네모를 그려요.</div>`}
+      ${src ? html`<${BoxImage} src=${src} box=${box} setBox=${setBox} marks=${marks} act=${autoCur ? `${autoCur.no}번` : ''} />` : html`<${Pic} id=${null} />`}
       ${box && box.q && html`<div class="row wrap" style="gap:8px;align-items:center"><button class="btn sm" onClick=${async () => { try { setPv(await cropData(src, box)); } catch (_) { toast('미리보기를 만들지 못했어요', 'Thinking face'); } }}><${Icon} name="image" size=${16} />반듯하게 펴서 보기</button><span class="tiny muted">오답노트에는 이렇게 들어가요</span></div>`}
       ${pv && html`<img src=${pv} alt="펴서 본 문제" style="display:block;max-width:100%;max-height:46vh;object-fit:contain;border-radius:10px;border:2px solid #15803D;background:#fff" />`}
       <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
+        ${autoCur && html`<div class="row wrap" style="gap:8px;align-items:center"><button class="btn primary lg" disabled=${busy || !src} onClick=${save}><${Icon} name="check" size=${20} />${busy ? '저장 중…' : `${autoCur.no}번 맞아요`}</button><button class="btn sm" onClick=${() => { const nx = nextAuto(auto.list, [autoCur.no]); goAuto(nx && nx !== autoCur ? nx : null); }}>건너뛰기</button><span class="tiny muted">${auto.list.filter((a) => isDone(a.no)).length}/${auto.list.length} 확인</span></div>`}
         ${box && saved.length === 0 && html`<div class="tiny muted">네모를 다시 그리면 바뀌어요</div>`}
         <div class="row wrap" style="gap:6px;align-items:center"><b class="small" style="min-width:34px">쪽</b>
           ${page.pages && page.pages.length ? page.pages.map((p) => html`<button key=${p} class=${'btn sm' + (String(p) === pg ? ' primary' : '')} style="height:34px;padding:0 10px" onClick=${() => setPg(String(p))}>${p}</button>`)
