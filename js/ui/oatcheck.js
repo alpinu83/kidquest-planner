@@ -42,6 +42,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const fileRef = useRef(null);
   const aiImgRef = useRef(new Map()); // 문제키 → 1차 판독에 쓴 사진 base64 (2단계 재검증용)
   const inpRef = useRef(inp); inpRef.current = inp;
+  // 아빠가 책에 채점했어요: 문제마다 ○/✗ 눌러 넣기 (입력 채점과 똑같이 기회·오답노트 처리)
+  const [dad, setDad] = useState(false);
+  const [marks, setMarks] = useState({});
   useEffect(() => { let on = true; AI.aiStatus().then((r) => on && setAi(r)).catch(() => {}); return () => { on = false; }; }, []);
   function togglePen() { const v = !pen; setPen(v); try { localStorage.setItem('kq2_pen', v ? '1' : '0'); } catch (_) {} if (focus.current && focus.current.el) { try { focus.current.el.blur(); } catch (_) {} } }
   const s = OC.summary(sheet, q, rng);
@@ -225,6 +228,26 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     else if (ns.pass) { sfx('good'); vibrate(15); toast(fixedN ? `필기 재확인으로 ${fixedN}개 보정 · 모두 통과!` : '입력한 문제 모두 통과!', 'Party popper'); }
     setBusy(false);
   }
+  const dadable = (it) => { const c = q[it.key] || {}; return !(c.st === 'ok' || c.st === 'lock' || c.st === 'chk'); };
+  function saveDad() {
+    const mk = Object.fromEntries(Object.entries(marks).filter(([, v]) => v === 'ok' || v === 'bad'));
+    if (!Object.keys(mk).length) return toast('아빠가 채점한 문제에 ○ 또는 ✗를 눌러 주세요', 'Thinking face');
+    const nq = OC.dadRound(sheet, q, mk, rng);
+    setQ(nq); setMarks({});
+    OC.saveRound(kid.id, date, task, sheet, nq, rng);
+    const ns = OC.summary(sheet, nq, rng);
+    if (ns.bad) { sfx('bad'); vibrate(30); toast(`틀린 문제 ${ns.bad}개! 책에서 다시 풀고 아빠께 다시 채점받아서 넣어요`, 'Thinking face', 3600); }
+    else if (ns.pass) { sfx('good'); vibrate(15); toast('아빠 채점을 다 넣었어요. 숙제 완료를 눌러요', 'Party popper'); }
+    else toast('넣었어요', 'Memo');
+  }
+  // ○ 맞음 · ✗ 틀림 버튼 (한 번 더 누르면 취소)
+  const dadBtns = (it) => { const m = marks[it.key]; const c = q[it.key] || {}; const set = (v) => { sfx('tap'); setMarks((o) => ({ ...o, [it.key]: m === v ? '' : v })); };
+    return html`<div class="row" style="gap:6px;align-items:center;margin-left:auto">
+      ${c.st === 'bad' && html`<span class="tiny bold" style="color:#BE123C;white-space:nowrap">틀렸던 문제 · 기회 ${OC.MAX_TRIES - (Number(c.n) || 0)}</span>`}
+      <button class="btn sm" style=${'height:40px;min-width:72px;font-size:17px;' + (m === 'ok' ? 'background:#15803D;color:#fff;border-color:#15803D' : 'color:#15803D')} onClick=${() => set('ok')}>○ 맞음</button>
+      <button class="btn sm" style=${'height:40px;min-width:72px;font-size:17px;' + (m === 'bad' ? 'background:#BE123C;color:#fff;border-color:#BE123C' : 'color:#BE123C')} onClick=${() => set('bad')}>✗ 틀림</button>
+    </div>`; };
+  const holdTag = (it) => { const c = q[it.key] || {}; return c.st ? html`<span class="tiny bold" style=${`white-space:nowrap;color:${(ST_UI[c.st] || {}).c || 'var(--muted)'}`}>${c.st === 'ok' ? '✓ 맞음' : c.st === 'bad' ? '틀림 · 다시 풀기' : '아빠 확인'}</span>` : ''; };
   function finish() {
     // 적어 놓고 채점 안 한 답이 있으면 먼저 채점 · 안 푼 문제가 있으면 한 번 더 묻기
     const pend = sheet.blocks.flatMap((b) => shown(b)).filter((it) => !it.hold && !((q[it.key] || {}).st === 'ok' || (q[it.key] || {}).st === 'lock' || (q[it.key] || {}).st === 'chk') && (inp[it.key] || []).some(filled) && JSON.stringify(inp[it.key]) !== JSON.stringify((q[it.key] || {}).i));
@@ -283,7 +306,8 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const { ui, done, tag } = stOf(it);
     return html`<div key=${it.key} data-q=${it.key} style=${`display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;border:1px solid ${ui ? ui.c + '33' : 'var(--line)'};background:${ui ? ui.bg : '#fff'}` + (wideOf([it]) > 6 ? ';grid-column:1/-1' : wideOf([it]) > 3.5 ? ';grid-column:span 2' : '')}>
       <b class="small" style="min-width:34px">${it.no}번</b>
-      ${it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>`
+      ${dad && dadable(it) ? html`<span class="tiny muted grow">${it.hold ? `풀이 보고 아빠가 채점 (${it.why})` : '아빠가 책에 채점한 대로'}</span>${dadBtns(it)}`
+        : it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>${holdTag(it)}`
         : html`<div class="grow row wrap" style="gap:4px;min-width:0">${it.parts.map((p, i) => p.hold ? html`<span key=${i} class="tiny muted">${p.lab} 아빠</span>`
           : html`<div key=${i} class="row" style="gap:3px;flex:1 1 90px;min-width:80px">${p.lab && html`<span class="tiny bold">${p.lab}</span>`}
             ${partInputs(it, i, p, done)}</div>`)}</div>
@@ -297,7 +321,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       <b class="small" style="min-width:34px;padding-top:9px">${its[0].no}번</b>
       <div class="grow stack" style="gap:3px;min-width:0">${its.map((it) => { const { ui, done, tag } = stOf(it); return html`<div key=${it.key} data-q=${it.key} class="row" style=${`gap:4px;align-items:center;padding:2px 4px;border-radius:8px;background:${ui ? ui.bg : 'transparent'}`}>
         <span class="tiny bold" style="min-width:22px">${it.sub}</span>
-        ${it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>` : html`<div class="grow" style="min-width:0">${partInputs(it, 0, it.parts[0], done)}</div>${tag}`}
+        ${dad && dadable(it) ? html`<span class="tiny muted grow">${it.hold ? `아빠가 채점 (${it.why})` : ''}</span>${dadBtns(it)}` : it.hold ? html`<span class="tiny muted grow">아빠가 채점 (${it.why})</span>${holdTag(it)}` : html`<div class="grow" style="min-width:0">${partInputs(it, 0, it.parts[0], done)}</div>${tag}`}
       </div>`; })}</div>
     </div>`;
   const groupsOf = (list) => list.reduce((g, it) => { const l = g[g.length - 1]; if (it.sub && l && l[0].sub && l[0].no === it.no) l.push(it); else g.push([it]); return g; }, []);
@@ -306,13 +330,16 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
         <div class="tiny muted" style="margin-top:4px">칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요</div></div></div>
-      ${ai && ai.on && html`<div class="row wrap" style="gap:8px;align-items:center;padding:8px 10px;border:1.5px dashed #F59E0B;border-radius:12px;background:#FFFBEB">
+      ${dad && html`<div class="row wrap" style="gap:8px;align-items:center;padding:10px 12px;border:2px solid #15803D;border-radius:12px;background:#F0FDF4">
+        <${Emo} name="Memo" size=${22} /><div class="grow small" style="min-width:200px"><b>아빠가 책에 채점한 대로 넣어요.</b> 문제마다 <b style="color:#15803D">○ 맞음</b> 또는 <b style="color:#BE123C">✗ 틀림</b>을 누르고 <b>아빠 채점 저장</b>을 눌러요. 틀린 문제는 오답노트에 들어가고, 다시 풀어서 아빠께 채점받은 뒤 또 넣어요.</div>
+        <button class="btn sm" onClick=${() => { setDad(false); setMarks({}); }}>답 입력으로 돌아가기</button></div>`}
+      ${!dad && ai && ai.on && html`<div class="row wrap" style="gap:8px;align-items:center;padding:8px 10px;border:1.5px dashed #F59E0B;border-radius:12px;background:#FFFBEB">
         <button class="btn primary" disabled=${!!aiBusy} onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${18} />${aiBusy || (Object.values(aiK || {}).includes('read') ? '다음 쪽 찍기' : '사진 찍어서 답 읽기')}</button>
         <span class="tiny muted grow" style="min-width:200px">책 한 쪽을 밝고 크게 찍어요. 숙제가 여러 쪽이면 <b>한 쪽 읽고 나서 다시 눌러</b> 다음 쪽을 찍어요. 읽은 답은 노란 칸에 들어가요. <b>책에 쓴 답과 같은지 보고</b> 채점을 눌러요. 잘 안 보인 문제는 직접 적어요.</span>
         <input ref=${fileRef} type="file" accept="image/*" capture="environment" style="display:none" onChange=${(e) => { const f = [...(e.target.files || [])]; e.target.value = ''; readPhotos(f); }} />
       </div>`}
       <div class="row wrap" style="gap:4px;align-items:center;position:sticky;top:-24px;z-index:3;background:#fff;padding:6px 0;border-bottom:1px solid var(--line)">
-        ${ai && ai.on && html`<button class="btn sm primary" style="height:30px;padding:0 10px;font-weight:800" disabled=${!!aiBusy} title="사진 찍어서 답 읽기 (스크롤해도 늘 보여요)" onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${15} />${aiBusy ? '읽는 중…' : Object.values(aiK || {}).some((v) => v === 'read' || v === 'guess') ? '다음 쪽 찍기' : '사진 찍기'}</button>`}
+        ${!dad && ai && ai.on && html`<button class="btn sm primary" style="height:30px;padding:0 10px;font-weight:800" disabled=${!!aiBusy} title="사진 찍어서 답 읽기 (스크롤해도 늘 보여요)" onClick=${() => fileRef.current && fileRef.current.click()}><${Icon} name="camera" size=${15} />${aiBusy ? '읽는 중…' : Object.values(aiK || {}).some((v) => v === 'read' || v === 'guess') ? '다음 쪽 찍기' : '사진 찍기'}</button>`}
         <span class="tiny muted">오늘 문제 ${sheet.blocks.reduce((n, b) => n + shown(b).length, 0)}칸 · 눌러서 이동</span>
         ${sheet.blocks.flatMap((b) => shown(b)).map((it) => { const c = q[it.key] || {}; const ui = ST_UI[c.st]; const has = (inp[it.key] || []).some(filled); return html`<button key=${it.key} class="btn sm" style=${`height:30px;padding:0 8px;font-weight:700;color:${ui ? ui.c : it.hold ? '#9A6100' : '#334155'};background:${ui ? ui.bg : it.hold ? '#FFFBEB' : has ? '#EEF2FF' : '#fff'};border-color:${ui ? ui.c + '55' : 'var(--line)'}`} onClick=${() => jump(it)}>${it.no}${it.sub || ''}${c.st === 'ok' ? ' ✓' : c.st === 'bad' ? ' ✗' : it.hold ? ' 아빠' : ''}</button>`; })}
       </div>
@@ -326,14 +353,16 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px">${groupsOf(shown(b)).map((g) => (g[0].sub ? groupCard(g) : row(g[0])))}</div>
       </div>`)}
       <div class="stack" style="gap:8px;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
-        <div class="row" style="gap:6px;align-items:center"><button class="btn sm" style=${'height:32px;padding:0 10px;' + (pen ? 'background:#EEF2FF;color:#3730A3' : '')} onPointerDown=${(e) => e.preventDefault()} onClick=${togglePen}><${Icon} name=${pen ? 'pencil' : 'square-pen'} size=${16} />${pen ? '손글씨로 적는 중 · 키보드로 바꾸기' : '키보드로 적는 중 · 손글씨로 바꾸기'}</button>${pen ? html`<span class="tiny muted">파란 테두리 칸에 들어가요. 칸을 눌러서 바꿔요</span>` : ''}</div>
-        ${pen && html`<${InkPad} onText=${penText} onKey=${penKey} height=${120} autoKo=${!!(focus.current && focus.current.ko)} al=${!!(focus.current && focus.current.al)} k=${fk} />`}
-        <div class="row wrap" style="gap:4px">${SYMS.map((ch) => html`<button key=${ch} class="btn sm" style="height:32px;min-width:36px;padding:0 8px" onPointerDown=${(e) => e.preventDefault()} onClick=${() => addSym(ch)}>${ch}</button>`)}</div>
+        ${!dad && html`<div class="row" style="gap:6px;align-items:center"><button class="btn sm" style=${'height:32px;padding:0 10px;' + (pen ? 'background:#EEF2FF;color:#3730A3' : '')} onPointerDown=${(e) => e.preventDefault()} onClick=${togglePen}><${Icon} name=${pen ? 'pencil' : 'square-pen'} size=${16} />${pen ? '손글씨로 적는 중 · 키보드로 바꾸기' : '키보드로 적는 중 · 손글씨로 바꾸기'}</button>${pen ? html`<span class="tiny muted">파란 테두리 칸에 들어가요. 칸을 눌러서 바꿔요</span>` : ''}</div>`}
+        ${pen && !dad && html`<${InkPad} onText=${penText} onKey=${penKey} height=${120} autoKo=${!!(focus.current && focus.current.ko)} al=${!!(focus.current && focus.current.al)} k=${fk} />`}
+        ${!dad && html`<div class="row wrap" style="gap:4px">${SYMS.map((ch) => html`<button key=${ch} class="btn sm" style="height:32px;min-width:36px;padding:0 8px" onPointerDown=${(e) => e.preventDefault()} onClick=${() => addSym(ch)}>${ch}</button>`)}</div>`}
         ${graded && html`<div class="small">맞음 <b>${s.ok}</b> · 다시 풀기 <b style="color:#BE123C">${s.bad}</b>${s.lock + s.chk ? html` · 아빠 확인 <b>${s.lock + s.chk}</b>` : ''}${s.hold ? html` · 아빠가 채점 ${s.hold}` : ''}${s.todo ? html` · 안 푼 문제 ${s.todo}` : ''}</div>`}
         <div class="row wrap" style="gap:8px;justify-content:flex-end">
-          ${!graded && html`<button class="btn sm" style="margin-right:auto;opacity:.8" onClick=${() => { if (confirm('답을 입력하지 않고 완료할까요? 아빠가 채점해요.')) onSkip(); }}>답 입력 안 하고 완료 (아빠가 채점)</button>`}
+          ${!dad && html`<button class="btn sm" style="margin-right:auto;color:#15803D;border-color:#15803D66" onClick=${() => { setDad(true); setMarks({}); }}>✓ 아빠가 책에 채점했어요 (○/✗ 넣기)</button>`}
+          ${!graded && !dad && html`<button class="btn sm" style="opacity:.8" onClick=${() => { if (confirm('답을 입력하지 않고 완료할까요? 아빠가 채점해요.')) onSkip(); }}>답 입력 안 하고 완료 (아빠가 채점)</button>`}
           ${/* 한 번 채점한 뒤에는 늘 '부분 채점': 새로 적은 답과 ✗로 다시 연 답만 채점 (잠긴 틀린 문제는 빼고) */ ''}
-          ${s.pass && !s.bad ? html`<button class="btn" disabled=${busy} onClick=${grade}>부분 채점</button><button class="btn primary lg" onClick=${finish}><${Icon} name="check" size=${20} />숙제 완료!</button>`
+          ${dad ? html`${s.pass && !s.bad && html`<button class="btn" onClick=${finish}><${Icon} name="check" size=${18} />숙제 완료!</button>`}<button class="btn primary lg" onClick=${saveDad}><${Icon} name="circle-check" size=${20} />아빠 채점 저장</button>`
+            : s.pass && !s.bad ? html`<button class="btn" disabled=${busy} onClick=${grade}>부분 채점</button><button class="btn primary lg" onClick=${finish}><${Icon} name="check" size=${20} />숙제 완료!</button>`
             : graded ? html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />부분 채점</button>`
             : html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />채점</button>`}
         </div>
@@ -348,10 +377,10 @@ export function OatPickAfter({ kid, date, task, wrong, onClose }) {
   const [pg, setPg] = useState(pages.length === 1 ? pages[0] : null);
   const one = wrong.filter((w, i, a) => a.findIndex((x) => x.no === w.no && x.page === w.page) === i); // ①② 둘 다 틀려도 한 문제
   if (pg) return html`<${OatPicker} kid=${kid} page=${pg} by=${kid.id} hint=${one} onClose=${onClose} />`;
-  return html`<${Modal} title="틀렸던 문제 오답노트에 넣기" icon="Memo" onClose=${onClose}>
+  return html`<${Modal} title="틀렸던 문제 사진 붙이기" icon="Memo" onClose=${onClose}>
     <div class="stack" style="gap:10px">
       <div class="small">처음에 틀린 문제: <b>${wrong.map((w) => `${w.no}번${w.sub ? ' ' + w.sub : ''}`).join(', ')}</b></div>
-      <div class="tiny muted">사진을 골라서 그 문제를 네모로 감싸요</div>
+      <div class="tiny muted">오답노트에는 벌써 들어갔어요. 사진을 골라서 그 문제를 네모로 감싸면 문제 그림도 같이 들어가요</div>
       ${pages.map((p) => html`<button key=${p.id} class="list-row" style="text-align:left;width:100%" onClick=${() => setPg(p)}><${Icon} name="image" size=${18} /><div class="grow small">${p.title}</div></button>`)}
       <button class="btn" onClick=${onClose}>나중에 할게요</button>
     </div>
@@ -405,7 +434,7 @@ function CheckCard({ kid, c }) {
       ${c.status === 'skip' && html`<span class="badge warn">답 입력 안 함</span>`}
       ${c.status === 'redo' && html`<span class="badge accent">다시 풀었어요 · 확인해 주세요</span>`}
       ${c.status === 'pass' && html`<span class="badge good">답 입력 통과</span>`}</div>
-    ${c.status === 'pass' && html`<div class="tiny muted" style="margin-top:4px">맞음 ${(c.cnt || {}).ok || 0}${firstWrong ? ` · 처음 틀림(오늘 고침): ${firstWrong}` : ''}${(c.cnt || {}).todo ? ` · 안 푼 문제 ${(c.cnt || {}).todo}` : ''}</div>`}
+    ${c.status === 'pass' && html`<div class="tiny muted" style="margin-top:4px">맞음 ${(c.cnt || {}).ok || 0}${firstWrong ? ` · 처음 틀림(오늘 고침): ${firstWrong}` : ''}${(c.cnt || {}).todo ? ` · 안 푼 문제 ${(c.cnt || {}).todo}` : ''}${Object.values(q).some((v) => v && v.by === 'dad') ? ` · 아빠 채점(○/✗) 넣은 문제 ${Object.values(q).filter((v) => v && v.by === 'dad').length}` : ''}</div>`}
     ${look.length > 0 && html`<div class="stack" style="gap:4px;margin-top:8px"><b class="tiny">아빠 확인 (아이 답 ↔ 정답)</b>
       ${look.map((it) => html`<div key=${it.key} class="small">${OC.nm(it)} <span class="tiny muted">${q[it.key].st === 'lock' ? `${OC.MAX_TRIES}번 틀림` : '모양이 달라요'}</span>: <b>${(q[it.key].i || []).map((v) => (Array.isArray(v) ? v.join(', ') : v)).filter(Boolean).join(' / ') || '-'}</b> ↔ <b>${it.ans}</b></div>`)}</div>`}
     ${holds.length > 0 && c.status !== 'skip' && html`<div class="tiny" style="margin-top:6px">책에서 확인: ${holds.map((it) => `${OC.nm(it)}(${it.why})`).join(', ')}</div>`}

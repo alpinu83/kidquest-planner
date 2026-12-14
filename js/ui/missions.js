@@ -98,8 +98,9 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
     setAnsFor(null);
     afterToggle(M.toggleTask(kid.id, date, t, { chk: 'pass' }));
     if (r.wrong.length) {
+      // 처음 틀린 문제는 사진이 있어도 자동으로 오답노트에 들어감. 사진이 있으면 그 문제 그림을 붙이는 창을 열어 줌 (안 해도 돼요)
+      setTimeout(() => toast(`처음 틀렸던 ${r.wrong.length}문제는 주말 오답노트에 들어가요`, 'Memo', 3200), 1200);
       if (r.hasPhoto) setTimeout(() => setPickAfter({ t, wrong: r.wrong }), 600);
-      else setTimeout(() => toast(`처음 틀렸던 ${r.wrong.length}문제는 주말 오답노트에 들어가요`, 'Memo', 3200), 1200);
     }
   }
   function answerSkipped(t) {
