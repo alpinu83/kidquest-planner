@@ -16,7 +16,6 @@ import { E, todayKey, addDays, DAY_NAMES, uid, timeAgo, shortDate, hhmm } from '
 import qrcode from '../../vendor/qrcode.js';
 import * as I from '../ile.js';
 import { worldLimitMin, worldUsage } from './world.js';
-import { ROLL_DEFAULT_DAYS } from '../rollover.js';
 import { OatAdmin, oatParentBadge } from './oat.js';
 import { OatCheckAdmin } from './oatcheck.js';
 import { parentBadge as checkBadge } from '../oatcheck.js';
@@ -648,14 +647,11 @@ function ILEAdmin({ kid }) {
 function RolloverRow({ kid }) {
   const c = (kid.limits || {}).mathRollover || {};
   const on = c.on !== false;
-  const days = (c.days && c.days.length ? c.days : ROLL_DEFAULT_DAYS).map(Number);
   const last = c.last;
-  const toggleDay = (d) => db.set(`kids/${kid.id}/limits/mathRollover/days`, days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort());
   return html`<div class="list-row" style="flex-wrap:wrap">
     <b style="min-width:64px">${kid.profile.name}</b>
     <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/mathRollover/on`, e.target.checked)} />주말까지 못 한 진도표 숙제 → 다음 주로 넘기기</label>
-    <div class="row wrap" style="gap:4px;flex-basis:100%;align-items:center">${[1, 2, 3, 4, 5, 6].map((d) => html`<button key=${d} class=${'btn sm' + (days.includes(d) ? ' primary' : '')} style="height:28px;padding:0 9px" onClick=${() => toggleDay(d)}>${DAY_NAMES[d]}</button>`)}<span class="tiny muted">못 한 심화를 넣을 요일</span></div>
-    <div class="tiny muted" style="flex-basis:100%">기본은 남은 일정을 하루씩 뒤로 밀고 맨 앞에 끼워 넣어요. 심화는 고른 요일 중 기본 양이 적은 날에 하루 1개씩 얹어요.${last ? ` · 최근: ${new Date(last.at).getMonth() + 1}/${new Date(last.at).getDate()} 기본 ${last.a}개·심화 ${last.b}개 넘김` : ''}</div>
+    <div class="tiny muted" style="flex-basis:100%">못 한 숙제를 맨 앞에 끼워 넣고 뒤 일정을 통째로 뒤로 밀어요. 기본·심화 모두 하루에 1개씩만 있어요.${last ? ` · 최근: ${new Date(last.at).getMonth() + 1}/${new Date(last.at).getDate()} 기본 ${last.a}개·심화 ${last.b}개 넘김` : ''}</div>
   </div>`;
 }
 function MathGateRow({ kid }) {
