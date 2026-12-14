@@ -6,7 +6,8 @@
 const CIRC = '①②③④⑤⑥⑦⑧⑨⑩';
 const KCIRC = '㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩';
 const JAMO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊ';
-const UNITS = 'cm\\^2|cm\\^3|m\\^2|m\\^3|cm²|cm2|cm³|cm3|m²|m2|m³|m3|mm|cm|km|m|kg|mg|g|mL|ml|L|l|t|°C|℃|°|원|개|명|권|대|봉지|상자|판|자루|장|살|마리|도|배|쪽|번|회|일|주일|주|년|점|층|가지|송이|병|컵|켤레|그루|척|채|통|봉|묶음|줄|칸|조각|시간|분|초|개월|달|바퀴|걸음|팀|모둠|반|조|군데|곳|쌍|변|면|꼭짓점|개씩';
+// 한글로 쓴 단위(제곱센티미터 등)도 단위로 봄. 긴 것부터 (제곱센티미터가 센티미터·미터보다 먼저)
+const UNITS = '세제곱센티미터|세제곱미터|제곱킬로미터|제곱센티미터|제곱밀리미터|제곱미터|킬로미터|센티미터|밀리미터|미터|킬로그램|밀리그램|그램|밀리리터|리터|㎠|㎤|㎡|㎥|㎝|㎜|㎞|㎏|㎎|㎖|ℓ|cm\\^2|cm\\^3|m\\^2|m\\^3|cm²|cm2|cm³|cm3|m²|m2|m³|m3|mm|cm|km|m|kg|mg|g|mL|ml|L|l|t|°C|℃|°|원|개|명|권|대|봉지|상자|판|자루|장|살|마리|도|배|쪽|번|회|일|주일|주|년|점|층|가지|송이|병|컵|켤레|그루|척|채|통|봉|묶음|줄|칸|조각|시간|분|초|개월|달|바퀴|걸음|팀|모둠|반|조|군데|곳|쌍|변|면|꼭짓점|개씩';
 
 // 답에서 앞머리 정리
 const stripHead = (s) => String(s || '').trim()
@@ -169,6 +170,8 @@ export function canon(x, spaceMixed = true) {
   s = s.replace(/(\d)\s*(?:와|과)\s*(\d+)\s*\/\s*(\d+)/g, '$1+$2/$3'); // 대분수 2와 1/4
   if (spaceMixed) s = s.replace(/(\d)\s+(\d+)\s*\/\s*(\d+)/g, '$1+$2/$3'); // 2 1/4
   s = s.replace(/(\d+)\s*분의\s*(\d+)/g, '$2/$1'); // 4분의 3
+  // 손글씨 인식이 단위를 Cm2 · cm 2 · cm₂처럼 바꿔도 끝의 길이·넓이·부피 단위는 빼고 비교
+  s = s.replace(/([\dπ)])\s*[ckm]?m\s*\^?\s*[23²³₂₃]?\s*$/i, '$1');
   s = s.replace(new RegExp(`([\\dπ)])\\s*(?:${UNITS})(?![가-힣A-Za-z])`, 'g'), '$1');
   s = s.replace(/(\d),(\d{3})(?!\d)/g, '$1$2'); // 12,000
   s = s.toLowerCase();
@@ -211,6 +214,12 @@ function flipKey(s) {
   if (sides.length < 3) return null;
   return sides.reverse().map((x, i) => (i % 2 ? FLIP[x] : x)).join('');
 }
+// 문자열 전체를 감싼 괄호 한 겹 벗기기 ((a)+(b)처럼 따로 닫히는 괄호는 그대로)
+function unwrap(s) {
+  const m = /^\((.*)\)$/.exec(s); if (!m) return s;
+  let d = 0; for (const ch of m[1]) { if (ch === '(') d++; if (ch === ')' && --d < 0) return s; }
+  return d === 0 ? m[1] : s;
+}
 function terms(s) { return /[,=<>≤≥≠]/.test(s) ? null : terms1(s); }
 function terms1(s) {
   if (!/[a-zπ]/.test(s) || /[,=<>≤≥≠]/.test(s)) return null;
@@ -222,6 +231,8 @@ function terms1(s) {
 function judgeCanon(a, b) {
   if (a === b) return 'ok';
   { const ta = terms(a), tb = terms(b); if (ta && tb && ta === tb) return 'ok'; }
+  // 단위 때문에 씌운 바깥 괄호는 빼고 비교: (58π+88) cm² ↔ (88+58π) ↔ 88+58π (항 순서만 다르면 맞음). 좌표처럼 쉼표 있는 답은 제외
+  { const ua = unwrap(a), ub = unwrap(b); if ((ua !== a || ub !== b) && !/,/.test(ua + ub)) { if (ua === ub) return 'ok'; const ta = terms(ua), tb = terms(ub); if (ta && tb && ta === tb) return 'ok'; } }
   { const ea = exprKey(a), eb = exprKey(b); if (ea && eb && ea === eb) return 'ok'; if (ea && eb && flipKey(b) === ea) return 'chk'; }
   // 점 이름이나 괄호를 빼고 적은 좌표 (P(16/9) ↔ 16/9, (3,2) ↔ 3,2): 아빠 확인
   { const core = a.replace(/^[a-z]?\((.*)\)$/, '$1'); if (core !== a && (b === core || b.replace(/^[a-z]?\((.*)\)$/, '$1') === core)) return a.replace(/\(.*\)$/, '') === b.replace(/\(.*\)$/, '') ? 'ok' : 'chk'; }

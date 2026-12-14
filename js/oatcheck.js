@@ -2,12 +2,13 @@
 // 수학 숙제를 다 풀고 완료를 누르면 문제별 답을 입력 → 바로 맞음/틀림 (정답은 안 보여줌)
 // - 채점하면 칸이 잠김. 틀린 문제는 ✗를 눌러 지우고 다시 적기 (채점을 두 번 눌러도 기회 안 줄어요), 같은 문제 5번 틀리면 입력 잠금 → 아빠 확인
 // - 입력한 문제가 모두 맞아야(또는 아빠 확인으로 넘어가야) 숙제 완료
-// - 처음에 틀린 문제는 오늘 고쳐도 주말 오답노트에 들어감 (쪽 사진에서 고르기, 사진이 없으면 자동 등록)
+// - 처음에 틀린 문제는 오늘 고쳐도 주말 오답노트에 자동으로 들어감 (쪽 사진이 있으면 사진에서 네모로 감싸 문제 그림을 붙일 수 있음)
+// - 아빠가 책에 채점했으면 아이가 문제마다 ○/✗를 눌러 넣음 → 틀린 횟수·오답노트가 다른 채점과 똑같이 처리됨 (by: 'dad')
 // - 풀이 참조·그림·예시 답·서술형 문제는 입력 없이 아빠 확인
 // - "답 입력 안 하고 완료"를 고르면 아빠가 채점 → 틀린 번호 표시 → 아이가 다시 풀기 → 아빠 확인
 // 저장: kids/{아이}/oat/checks/{날짜}/{할일ID} = { at, title, book, part, status, q, wrong, ... }
 //   status: open(입력 중) · pass(통과) · skip(입력 안 함) · fix(아빠가 틀린 번호 표시) · redo(아이가 다시 풀었음) · closed(아빠 확인 끝)
-//   q/{문제키} = { i: [칸별 입력], n: 채점 횟수, st: ok|bad|chk|lock, w: 처음에 틀렸는지 }
+//   q/{문제키} = { i: [칸별 입력], n: 채점 횟수, st: ok|bad|chk|lock, w: 처음에 틀렸는지, by: 'dad'(아빠 채점을 아이가 넣음) }
 import * as db from './store.js';
 import * as O from './oat.js';
 import { partsOf, judge, cellsOf, shapeHint, cellKind, koCell, alCell, cellFill } from './answer.js';
@@ -163,6 +164,23 @@ export function gradeRound(sheet, q0, inputs, rng = null) {
   return q;
 }
 
+// 아빠가 책에 채점한 결과 넣기 (순수 함수): marks = { 문제키: 'ok' | 'bad' } → 새 q
+// 입력 채점과 똑같이: 틀리면 기회 1번 씀 · 5번(MAX_TRIES) 틀리면 아빠 확인 · 처음에 틀리면 오답노트 · 풀이 참조 문제도 넣을 수 있음
+export function dadRound(sheet, q0, marks, rng = null) {
+  const q = { ...(q0 || {}) };
+  for (const it of allQs(sheet, rng)) {
+    const m = marks[it.key];
+    if (m !== 'ok' && m !== 'bad') continue;
+    const cur = q[it.key] || {};
+    if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
+    const n = (Number(cur.n) || 0) + 1;
+    let st = m;
+    if (st === 'bad' && n >= MAX_TRIES) st = 'lock';
+    q[it.key] = { i: cur.i || [], n, st, r: [m], w: !!cur.w || (n === 1 && m === 'bad'), by: 'dad' };
+  }
+  return q;
+}
+
 // 채점 전에 걸러낼 실수: 작은 칸 일부만 적음(part) · 대분수를 붙여 씀(fmt) → 기회 안 줄임
 export function precheck(sheet, q0, inputs, rng = null) {
   const out = { part: [], fmt: [] };
@@ -180,8 +198,8 @@ export function precheck(sheet, q0, inputs, rng = null) {
 export function summary(sheet, q = {}, rng = null) {
   const s = { ok: 0, bad: 0, lock: 0, chk: 0, hold: 0, todo: 0, wrong: [] };
   for (const it of allQs(sheet, rng)) {
-    if (it.hold) { s.hold++; continue; }
     const c = q[it.key];
+    if (it.hold && !(c && c.n)) { s.hold++; continue; } // 풀이 참조 문제도 아빠 채점(○/✗)을 넣었으면 다른 문제처럼 셈
     if (!c || !c.n) { s.todo++; continue; }
     s[c.st] = (s[c.st] || 0) + 1;
     if (c.w) s.wrong.push(it);
@@ -199,7 +217,7 @@ export function saveRound(kidId, date, t, sheet, q, rng = null) {
   db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null });
 }
 
-// 통과: 처음 틀린 문제는 주말 오답노트로 (쪽 사진이 있으면 아이가 사진에서 고르고, 없으면 사진 없이 자동 등록)
+// 통과: 처음 틀린 문제는 주말 오답노트에 자동 등록 (쪽 사진이 있으면 아이가 사진에서 네모로 감싸 그림을 붙임 → oat.js addItem)
 export function passCheck(kidId, date, t, sheet, q, rng = null) {
   const s = summary(sheet, q, rng);
   const kid = { id: kidId, ...((S().kids || {})[kidId] || {}) };
@@ -211,11 +229,14 @@ export function passCheck(kidId, date, t, sheet, q, rng = null) {
       status: 'pass', passAt: Date.now(), q, rng: rng || null, wrong, cnt: { ok: s.ok, chk: s.chk, lock: s.lock, hold: s.hold, todo: s.todo }, viaPhoto: hasPhoto
     }
   };
-  if (!hasPhoto) {
+  {
     const seen = new Set(); // 같은 번호의 ①② 둘 다 틀려도 오답노트에는 한 문제로
+    // 이미 오답노트에 있는 문제(사진에서 먼저 넣었거나 다시 통과)는 또 넣지 않음
+    const have = Object.values(((kid.oat || {}).items) || {}).filter((x) => x && x.taskId === t.id && x.date === date);
     for (const w of wrong) {
       if (seen.has(w.page + '_' + w.no)) continue;
       seen.add(w.page + '_' + w.no);
+      if (have.some((x) => O.normNo(x.no) === O.normNo(w.no))) continue;
       const oid = uid('oq');
       ups[`kids/${kidId}/oat/items/${oid}`] = {
         id: oid, at: Date.now(), date, book: sheet.book || '', part: sheet.part || '', page: w.page, pages: w.pages, no: O.normNo(w.no), media: null, from: `chk_${date}_${t.id}`,

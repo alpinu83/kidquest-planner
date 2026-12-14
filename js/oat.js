@@ -93,6 +93,14 @@ export function skipPhoto(kidId, date, t) {
   db.set(`kids/${kidId}/oat/skips/${date}/${t.id}`, Date.now());
 }
 export async function addItem(kidId, page, { pageNo, no, dataUrl, parentMade = false, by }) {
+  // 채점에서 자동으로 들어간 같은 문제(사진 없음)가 있으면 새로 만들지 않고 그 문제에 사진만 붙임
+  const ex = Object.values(((kidData(kidId).oat || {}).items) || {}).find((x) => x && !x.media && x.auto && x.taskId === (page.taskId || '') && x.date === page.date && normNo(x.no) === normNo(no));
+  if (ex) {
+    await db.putMedia(ex.id, dataUrl);
+    const pg = pageNo ? Number(pageNo) || String(pageNo) : ex.page;
+    db.multi({ [`kids/${kidId}/oat/items/${ex.id}/media`]: ex.id, [`kids/${kidId}/oat/items/${ex.id}/from`]: page.id, [`kids/${kidId}/oat/items/${ex.id}/page`]: pg, [`kids/${kidId}/oat/items/${ex.id}/parent`]: !!parentMade });
+    return { ...ex, media: ex.id, from: page.id, page: pg, parent: !!parentMade };
+  }
   const oid = uid('oq');
   await db.putMedia(oid, dataUrl);
   const it = {
