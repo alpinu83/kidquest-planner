@@ -4,3 +4,7 @@ compatibility_date = "2026-11-01"
 
 [triggers]
 crons = ["*/15 * * * *"]
+
+# Gemini가 일부 지역(홍콩 등)에서 "User location is not supported"로 막혀서 미국 중부 근처에서 실행 (대시보드에서 바꾸면 자동 배포 때 되돌아가므로 여기 적어 둠)
+[placement]
+region = "gcp:us-central1"
