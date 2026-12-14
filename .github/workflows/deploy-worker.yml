@@ -42,4 +42,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
+          # 기본 wrangler(3.90)는 [placement] region을 몰라서 배포가 실패함 → 4.x 사용
+          wranglerVersion: "4.173.1"
           command: deploy --keep-vars
