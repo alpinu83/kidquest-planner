@@ -185,6 +185,18 @@ export async function verifyPhoto(img, items, info = {}) {
   return { ok: true, fixed, unsure, model: r.model };
 }
 
+// 오답노트: 풀기 전 쪽 사진에서 틀린 문제 번호 위치 찾기 → { ok, items:[{no, found, box:[위,왼,아래,오른 0~1000], cut}] } · 실패하면 { error }
+export async function locatePhoto(img, nos, info = {}) {
+  const b64 = String(img || '').replace(/^data:image\/\w+;base64,/, '');
+  if (b64.length < 1000 || !nos || !nos.length) return { error: 'none' };
+  let r;
+  try { r = await post('locate', { book: info.book || '', pages: info.pages || '', nos: nos.map(String) }, b64, 60000); }
+  catch (e) { return { error: e && e.name === 'AbortError' ? 'slow' : 'net' }; }
+  if (cache) cache.used = (cache.used || 0) + 1;
+  if (!r || !r.ok) return { error: (r && r.error) || 'fail' };
+  return { ok: true, items: r.items || [], model: r.model };
+}
+
 export const AI_ERR = {
   off: '사진 읽기가 아직 준비 안 됐어요. 직접 적어서 채점해요',
   key: '사진 읽기 설정에 문제가 있어요. 직접 적어서 채점해요 (아빠에게 알려 주세요)',
