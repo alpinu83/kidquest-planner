@@ -366,7 +366,8 @@ const aiVerifyModels = (env) => [env.GEMINI_MODEL_PRO, 'gemini-2.5-pro', 'gemini
 
 function aiPrompt(meta) {
   const lines = (meta.items || []).slice(0, 160).map((it) => {
-    const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}: ${AI_KINDS[c.k] || AI_KINDS.text}`).join(' / ');
+    // 칸 모양(대분수·분수…)은 알려 주지 않음: 정답 모양에서 나온 힌트라서, AI가 아이 답을 정답 모양으로 고쳐 풀어 버리는 일이 있었음 (진분수 31/32 → 대분수 1 7/24)
+    const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}`).join(' / ');
     return `- key=${it.key} | ${it.label} | ${cs}`;
   }).join('\n');
   return [
@@ -374,7 +375,8 @@ function aiPrompt(meta) {
     `책: ${meta.book || ''} ${meta.pages ? '· 쪽: ' + meta.pages : ''}`,
     '할 일: 아래 목록의 문제마다 아이가 손으로 쓴 "최종 답"을 그대로 옮겨 적으세요.',
     '규칙:',
-    '1. 문제를 풀거나 계산하지 마세요. 아이 답이 틀려 보여도 고치지 말고 쓴 그대로 옮기세요.',
+    '1. 문제를 풀거나 계산하지 마세요. 아이 답이 틀려 보여도 고치지 말고 쓴 그대로 옮기세요. 아이 답은 자주 틀리고, 틀린 답을 그대로 옮기는 것이 정답입니다. 정답이 무엇일지 생각하지 마세요.',
+    '1-1. 분수는 쓴 모양 그대로: 진분수(31/32)·가분수(31/24)·대분수(2 1/4)를 서로 바꾸거나 약분·통분하지 마세요. 범위·부등식·여러 값은 쓴 순서 그대로 적으세요.',
     '2. 인쇄된 글자(문제, 보기, 예시, 빈칸 안의 인쇄된 수)는 답이 아닙니다. 손글씨만 읽으세요.',
     '3. 답 칸(네모, 빈칸, 밑줄, 괄호, "답:" 옆)에 쓴 최종 답만 옮기고, 풀이 과정의 중간 계산은 옮기지 마세요.',
     '4. 중요 — 아이 글씨가 네모칸·밑줄·괄호 밖으로 삐져나오거나 칸 위·아래·옆 여백에 걸쳐 쓰여 있어도, 그 답의 일부인 숫자·부호(-, ±)·기호는 빠짐없이 끝까지 이어서 읽으세요.',
@@ -391,7 +393,7 @@ function aiPrompt(meta) {
 
 function aiVerifyPrompt(meta) {
   const lines = (meta.items || []).slice(0, 30).map((it) => {
-    const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}: ${AI_KINDS[c.k] || AI_KINDS.text}`).join(' / ');
+    const cs = (it.cells || []).map((c, i) => `칸${i + 1}${c.d ? ' ' + c.d : ''}`).join(' / ');
     return `- key=${it.key} | ${it.label} | 1차판독="${it.kidRead || ''}" | ${cs}`;
   }).join('\n');
   return [
@@ -399,7 +401,7 @@ function aiVerifyPrompt(meta) {
     `책: ${meta.book || ''} ${meta.pages ? '· 쪽: ' + meta.pages : ''}`,
     '할 일: 아래 문제들의 손글씨 답을 아주 꼼꼼히 관찰해, 아이가 실제로 쓴 답이 무엇인지 객관적으로 다시 적으세요.',
     '규칙:',
-    '1. 문제를 풀거나 정답을 추측하지 마세요. 오직 사진 속 연필 획만 보고 아이가 실제로 적은 답 그대로 적으세요.',
+    '1. 문제를 풀거나 정답을 추측하지 마세요. 오직 사진 속 연필 획만 보고 아이가 실제로 적은 답 그대로 적으세요. 분수 모양(진분수·가분수·대분수)과 쓴 순서도 바꾸지 마세요.',
     '2. 네모칸·밑줄·괄호 밖으로 삐져나온 숫자·부호(-, ±)·기호, 오른쪽 위 작은 지수(x^2, 3^2), 루트(√), 괄호 ( ), 흐린 연필 가로획(예: 4와 11의 구분)을 아주 세밀하게 확인하세요.',
     '3. 먼저 실제로 보이는 획의 특징과 글씨를 seen에 짧게 적고, 정돈된 최종 표기를 cells에 넣으세요.',
     '4. 눈으로 보아 어떤 숫자인지 확실하면 sure=true. 글씨가 너무 흐리거나 두 숫자로 헷갈려 객관적으로 판단하기 어려우면 가장 가까운 값을 cells에 적되 반드시 sure=false로 두세요.',
@@ -549,6 +551,7 @@ async function aiRoute(req, env, path) {
   if (path === '/ai/verify') {
     const r = await aiVerify(meta, img, env);
     await aiUse(fam, r.ok ? { n: 1, verify: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/reads/' + Date.now(), { t: 'verify', ok: !!r.ok, model: r.model || '', error: r.error || '', in: (meta.items || []).slice(0, 30).map((x) => x.key + '=' + (x.kidRead || '')), out: (r.items || []).slice(0, 30).map((x) => x.key + '=' + x.cells.join('|') + (x.sure ? '' : '?') + (x.seen ? ' [' + x.seen + ']' : '')) }); } catch (_) {}
     try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/verify', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', n: (r.items || []).length, sure: (r.items || []).filter((x) => x.sure).length }); } catch (_) {}
     return json(r);
   }
@@ -557,8 +560,8 @@ async function aiRoute(req, env, path) {
   const r = await aiRead(meta, img, env);
   await aiUse(fam, r.ok ? { n: 1, tok: r.tok || 0, [r.via]: 1 } : { n: 1, fail: 1 });
   try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/done', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, via: r.via || '', model: r.model || '', error: r.error || '', tried: (r.tried || []).slice(0, 12), out: (r.items || []).slice(0, 60).map((x) => x.key + '=' + x.cells.join('|') + (x.sure ? '' : '?')) }); } catch (_) {}
-  // 마지막 사진 1장만 보관 (덮어씁니다) → 잘못 읽었을 때 아빠·Aside가 같은 사진으로 다시 확인
-  try { await putJson('media/' + fam + '/ai_last', 'data:image/jpeg;base64,' + img); } catch (_) {}
+  // 판독 기록 (하루치 전부, 짧은 글자만): 사진은 앱이 작게 줄여 media/ai_r{slot}에 보관 (원본은 DB 한 칸 크기 제한을 넘어서 저장 안 됨)
+  try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/reads/' + Date.now(), { t: 'read', slot: Number.isInteger(meta.slot) ? meta.slot : null, ok: !!r.ok, model: r.model || '', error: r.error || '', out: (r.items || []).slice(0, 80).map((x) => x.key + '=' + x.cells.join('|') + (x.sure ? '' : '?')) }); } catch (_) {}
   if (!r.ok) {
     const info = { at: Date.now(), error: r.error, tried: (r.tried || []).slice(0, 12), items: (meta.items || []).length, img: img.length };
     console.log('ai-fail ' + JSON.stringify(info));
