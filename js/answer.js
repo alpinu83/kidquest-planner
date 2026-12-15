@@ -153,6 +153,8 @@ export function splitCell(kind, v) {
 export function cellFill(kind, v) {
   const sub = splitCell(kind, v).map((x) => String(x || '').trim());
   const n = sub.filter(Boolean).length;
+  // 대분수 칸에서 자연수 칸을 비우고 분수만 적음(진분수·가분수) → 다 채운 것으로 봄 (0을 안 적어도 됨)
+  if (kind === 'mixed' && !sub[0] && sub[1] && sub[2]) return 'full';
   return !n ? '' : n < sub.length ? 'part' : 'full';
 }
 

@@ -104,8 +104,15 @@ export function fitCell(kind, v) {
   let s = normMath(v);
   if (!s) return '';
   if (kind !== 'coord' && kind !== 'text') s = stripOuterParen(s).replace(TRAILING_UNIT, '').trim();
-  if (kind === 'mixed') { const m = /^(-?\d+)\s*(?:와|과|\s)\s*(\d+)\s*\/\s*(\d+)$/.exec(s); return m ? `${m[1]} ${m[2]}/${m[3]}` : ''; }
+  if (kind === 'mixed') {
+    const m = /^(-?\d+)\s*(?:와|과|\s)\s*(\d+)\s*\/\s*(\d+)$/.exec(s);
+    if (m) return `${m[1]} ${m[2]}/${m[3]}`;
+    // 진분수·가분수로 쓴 답(31/32, 31/24)도 쓴 그대로: 자연수 칸은 비우고 분수 칸에 (모양을 바꾸지 않음)
+    const f = /^(\d+)\s*\/\s*(\d+)$/.exec(s);
+    return f ? ` ${f[1]}/${f[2]}` : '';
+  }
   if (kind === 'frac') {
+    if (/^-?\d+\s*(?:와|과|\s)\s*\d+\s*\/\s*\d+$/.test(s)) return ''; // 분수 칸에 대분수로 읽힘 → 붙여서 17/24로 만들지 않고 직접 적게 함
     const m = /^\(?\s*([^/()]+?)\s*\)?\s*\/\s*\(?\s*([^/()]+?)\s*\)?$/.exec(s);
     return m ? `${m[1].replace(/\s+/g, '')}/${m[2].replace(/\s+/g, '')}` : '';
   }
@@ -121,14 +128,35 @@ function packParts(map, vals) {
   return parts;
 }
 
+// 판독한 사진을 작게(긴 변 1400px) 줄여서 media/ai_r0~9에 보관 (DB 한 칸 크기 제한 때문에 원본 크기는 못 넣음)
+function keepPhoto(b64, slot) {
+  try {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const sc = Math.min(1, 1400 / Math.max(im.naturalWidth, im.naturalHeight));
+        const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * sc); c.height = Math.round(im.naturalHeight * sc);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        let u = c.toDataURL('image/jpeg', 0.72);
+        if (u.length > 650000) u = c.toDataURL('image/jpeg', 0.5);
+        if (u.length < 680000) Promise.resolve(db.putMedia('ai_r' + slot, u)).catch(() => {});
+      } catch (_) {}
+    };
+    im.src = 'data:image/jpeg;base64,' + b64;
+  } catch (_) {}
+}
+
 // 1단계: 사진 한 장 읽기 → { ok, read, guess, miss, model, img } · 실패하면 { error }
 export async function readPhoto(file, items, info = {}) {
   const meta = metaOf(items);
   if (!meta.length) return { error: 'none' };
   let img;
   try { img = await shrink(file); } catch (_) { return { error: 'img' }; }
+  // 판독 사진 보관 (최근 10장, 돌려 씀): 잘못 읽었을 때 아빠·Aside가 같은 사진과 판독 기록(aiUsage/날짜/reads)으로 확인
+  const slot = Math.floor(Date.now() / 1000) % 10;
+  keepPhoto(img, slot);
   let r;
-  try { r = await post('read', { book: info.book || '', pages: info.pages || '', items: meta.map(({ key, label, cells }) => ({ key, label, cells: cells.map(({ d, k }) => ({ d, k })) })) }, img, 90000); }
+  try { r = await post('read', { book: info.book || '', pages: info.pages || '', items: meta.map(({ key, label, cells }) => ({ key, label, cells: cells.map(({ d }) => ({ d })) })), slot }, img, 90000); }
   catch (e) { return { error: e && e.name === 'AbortError' ? 'slow' : 'net' }; }
   if (cache) cache.used = (cache.used || 0) + 1;
   if (!r || !r.ok) return { error: (r && r.error) || 'fail' };
@@ -163,7 +191,7 @@ export async function verifyPhoto(img, items, info = {}) {
       key: m.key,
       label: m.label,
       kidRead: it.kidRead || '',
-      cells: m.cells.map(({ d, k }) => ({ d, k }))
+      cells: m.cells.map(({ d }) => ({ d }))
     };
   });
   let r;
