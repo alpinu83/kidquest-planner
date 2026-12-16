@@ -805,3 +805,42 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 /* 오답노트 띠 (홈 히어로 아래) */
 @media (min-width: 701px) { .home:has(> .oat-strip) { grid-template-rows: auto auto minmax(0, 1fr); } }
 .oat-strip { padding: 10px 14px; }
+
+/* 수식 답 칸 (MathLive) · 수식 버튼판 (v2.19.0) */
+.modal [data-k], .modal .kq-mcell { scroll-margin: 70px 0 300px; } /* 칸으로 옮길 때 아래 버튼판에 가리지 않게 */
+math-field.kq-mf { display: block; width: 100%; min-height: 46px; font-size: 24px; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: #fff; color: var(--text); --caret-color: #2563EB; --selection-background-color: #DBEAFE; --contains-highlight-background-color: transparent; --placeholder-color: #94A3B8; --smart-fence-color: #94A3B8; touch-action: manipulation; }
+math-field.kq-mf::part(virtual-keyboard-toggle), math-field.kq-mf::part(menu-toggle) { display: none; }
+math-field.kq-mf:focus, math-field.kq-mf:focus-within { outline: none; border-color: var(--accent); }
+.kq-mcell.on math-field.kq-mf, .kq-mcell.on input { outline: 3px solid #60A5FA; outline-offset: 1px; }
+.kq-mcell.done math-field.kq-mf { background: transparent; border-color: transparent; }
+.kq-kb { height: 40px; min-width: 42px; padding: 0 8px; font-size: 19px; }
+.kq-fr { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.05; font-size: 11px; }
+.kq-fr i { font-style: normal; padding: 0 2px; }
+.kq-fr i:first-child { border-bottom: 1.5px solid currentColor; }
+.kq-fr2 { display: inline-flex; align-items: center; gap: 2px; font-size: 15px; }
+
+/* 오답노트 틀린 문제 고르기: 아이패드 가로는 사진 | 고르기 두 칸, 세로·폰은 아래에 얇은 띠 (v2.19.0) */
+.oatpk { display: grid; gap: 12px; }
+.oatpk-mode { position: sticky; top: -24px; z-index: 3; background: #fff; padding: 6px 0; } /* 사진을 넘겨도 [네모 그리기]·[사진 넘기기]가 위에 보이게 */
+.oatpk-img { min-width: 0; padding: 0 18px 18px; }
+.oatpk-side { min-width: 0; }
+.oatpk-bar { position: sticky; bottom: -24px; background: #fff; padding: 8px 0 12px; margin-bottom: -12px; border-top: 1px solid var(--line); z-index: 2; }
+@media (min-width: 760px) and (orientation: landscape) {
+  .modal:has(.oatpk) { max-width: min(1180px, 96vw); width: min(1180px, 96vw); }
+  .oatpk { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+  .oatpk-img { max-height: 74vh; overflow: auto; overscroll-behavior: contain; padding: 18px; }
+  .oatpk-side { position: sticky; top: 0; }
+  .oatpk-bar { position: static; border-top: 0; padding: 0; margin: 0; }
+}
+@media not all and (min-width: 760px) and (orientation: landscape) {
+  .oatpk-side { display: contents; } /* 아래 띠가 사진을 넘길 때도 화면 아래에 붙어 있게 */
+  .oatpk-side > .tip { font-size: 12.5px; }
+}
+@media (max-width: 700px) {
+  .modal .kq-qc { grid-column: 1 / -1 !important; }
+  .kq-kb { height: 36px; min-width: 34px; padding: 0 6px; font-size: 17px; flex: none; }
+  .kq-kbd { flex-wrap: nowrap !important; }
+  .kq-kbd .kq-kb { flex: 1 1 0; min-width: 0; padding: 0; }
+  .kq-kbs { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; } /* 폰: 기호 줄은 옆으로 넘겨요 */
+  math-field.kq-mf { font-size: 21px; min-height: 42px; }
+}
