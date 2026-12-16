@@ -19,6 +19,13 @@ const S = () => db.getState();
 
 export const ansOn = (kid) => !!kid && ((kid.limits || {}).oatAnswer !== false);
 export const setAnsOn = (kidId, v) => db.set(`kids/${kidId}/limits/oatAnswer`, !!v);
+// 답 모양 힌트 (분수·대분수·좌표 칸, 부등호 버튼, '소수' 같은 안내): 기본은 끔 (v2.19.0) → 모든 칸이 같은 수식 칸
+// kids/{아이}/limits/ansShape = true면 예전처럼 모양 칸을 보여 줌
+export const shapeOn = (kid) => !!kid && (kid.limits || {}).ansShape === true;
+export const setShape = (kidId, v) => db.set(`kids/${kidId}/limits/ansShape`, !!v);
+// 수식 버튼 단계 1~3 (아이가 고름 · 기본: 5학년 이상 3, 4학년 2, 그 아래 1)
+export const kbLevel = (kid) => { const v = Number(((kid && kid.limits) || {}).mathKb); if (v >= 1 && v <= 3) return v; const g = Number(((kid && kid.profile) || {}).grade) || 3; return g >= 5 ? 3 : g >= 4 ? 2 : 1; };
+export const setKbLevel = (kidId, n) => db.set(`kids/${kidId}/limits/mathKb`, Math.max(1, Math.min(3, Number(n) || 1)));
 export const checkOf = (kid, date, taskId) => ((((kid && kid.oat) || {}).checks || {})[date] || {})[taskId] || null;
 export const wantsCheck = (kid, date, t) => ansOn(kid) && O.isOatTask(t) && !t.done && !t.lockedDone;
 
@@ -182,14 +189,16 @@ export function dadRound(sheet, q0, marks, rng = null) {
 }
 
 // 채점 전에 걸러낼 실수: 작은 칸 일부만 적음(part) · 대분수를 붙여 씀(fmt) → 기회 안 줄임
-export function precheck(sheet, q0, inputs, rng = null) {
+// neutral: 모양 힌트를 끈 수식 칸 → 칸마다 통째 값. 안 채운 네모(□)가 남았거나, 여러 칸 중 일부만 적으면 덜 채움
+const fillOf = (neutral, kind, v) => (neutral ? (!String(v || '').trim() ? '' : String(v).includes('□') ? 'part' : 'full') : cellFill(kind, v));
+export function precheck(sheet, q0, inputs, rng = null, neutral = false) {
   const out = { part: [], fmt: [] };
   for (const it of allQs(sheet, rng)) {
     if (it.hold) continue;
     const cur = (q0 || {})[it.key] || {};
     if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
     const inp = inputs[it.key] || [];
-    if (it.parts.some((p, i) => { if (!p.cells || !Array.isArray(inp[i])) return false; const st = p.cells.map((m, c) => cellFill(m.kind, inp[i][c])); return st.some(Boolean) && st.some((x) => x !== 'full'); })) { out.part.push(it); continue; }
+    if (it.parts.some((p, i) => { if (!p.cells || !Array.isArray(inp[i])) return false; const st = p.cells.map((m, c) => fillOf(neutral, m.kind, inp[i][c])); return st.some(Boolean) && st.some((x) => x !== 'full'); })) { out.part.push(it); continue; }
     if (judge(it.ans, inp).st === 'fmt') out.fmt.push(it);
   }
   return out;

@@ -45,41 +45,81 @@ export function shrink(file, max = 2200, q = 0.86) {
   });
 }
 
+// LaTeX 인자 하나 읽기: {묶음} · \명령 · 글자 하나 (MathLive는 \frac14, \sqrt2처럼 중괄호를 빼고 내보냄)
+function texArg(s, i) {
+  while (s[i] === ' ') i++;
+  if (s[i] === '{') { let d = 0, j = i; for (; j < s.length; j++) { if (s[j] === '{') d++; else if (s[j] === '}' && --d === 0) break; } return [s.slice(i + 1, j), j + 1]; }
+  if (s[i] === '\\') { const m = /^\\[a-zA-Z]+/.exec(s.slice(i)); const t = m ? m[0] : s.slice(i, i + 2); return [t, i + t.length]; }
+  return [s[i] || '', i + 1];
+}
+// \frac·\sqrt 인자를 모두 중괄호로 감싸기 (\frac14 → \frac{1}{4}, \sqrt x → \sqrt{x})
+export function texBrace(s) {
+  let out = '', i = 0;
+  while (i < s.length) {
+    const m = /^\\(dfrac|tfrac|frac|sqrt)(?![a-zA-Z])/.exec(s.slice(i));
+    if (!m) { out += s[i]; i++; continue; }
+    i += m[0].length;
+    let opt = '';
+    if (m[1] === 'sqrt') { while (s[i] === ' ') i++; if (s[i] === '[') { const j = s.indexOf(']', i); if (j > i) { opt = s.slice(i, j + 1); i = j + 1; } } }
+    const args = [];
+    for (let k = 0; k < (m[1] === 'sqrt' ? 1 : 2); k++) { const [a, j] = texArg(s, i); args.push(texBrace(a)); i = j; }
+    out += '\\' + (m[1] === 'sqrt' ? 'sqrt' : 'frac') + opt + args.map((a) => `{${a}}`).join('');
+  }
+  return out;
+}
+// 분자·분모가 식(맨 앞 부호 말고 +, -가 있음)이면 괄호: \frac{x+1}{2} → (x+1)/2 (괄호가 없으면 x+(1/2)로 읽힘)
+function fracSide(t) {
+  t = String(t || '').trim();
+  let d = 0, sum = false;
+  for (let i = 0; i < t.length; i++) { const ch = t[i]; if (ch === '(') d++; else if (ch === ')') d--; else if (d === 0 && i > 0 && /[+\-±]/.test(ch) && !/[(^]/.test(t[i - 1])) sum = true; }
+  if (/\s/.test(t) && !/^\(.*\)$/.test(t)) sum = true;
+  return sum ? `(${t})` : t;
+}
 // LaTeX·손글씨 수식 표기를 앱 채점 형식(answer.js)으로 정리
 export function normMath(v) {
   let s = String(v ?? '').trim();
   if (!s) return '';
   s = s.replace(/^\$+|\$+$/g, '')
-    .replace(/\\(?:left|right)\b/g, '')
-    .replace(/\\text\s*\{([^{}]*)\}/g, '$1')
-    .replace(/\\[,;! ]/g, ' ')
+    .replace(/\\m?(?:left|right)\b\s*/g, '')
+    .replace(/\\(?:text|textrm|mathrm|operatorname|mbox)\s*\{([^{}]*)\}/g, '$1')
+    .replace(/\{,\}/g, ',')
+    .replace(/\\(?:quad|qquad)\b/g, ' ')
+    .replace(/\\[,;!: ]/g, ' ')
     .replace(/[−–—]/g, '-')
     .replace(/（/g, '(').replace(/）/g, ')')
     .replace(/，/g, ',');
-  // 제곱근 먼저 변환 (중첩 \frac{\sqrt{2}}{3} 처리): \sqrt{3} → √3, \sqrt{x+1} → √(x+1)
-  s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, (_, g) => (/^[0-9a-zA-Z]+$/.test(g.trim()) ? `√${g.trim()}` : `√(${g.trim()})`));
+  s = texBrace(s);
+  // 안쪽부터 바뀔 게 없을 때까지: 제곱근 → 거듭제곱 → 대분수 → 분수 (\frac{x^{2}}{3}, \frac{\sqrt{2}}{3}처럼 겹친 것도)
+  for (let k = 0; k < 10; k++) {
+    const before = s;
+    s = s.replace(/\\sqrt\s*\{([^{}]*)\}/g, (_, g) => (/^[0-9a-zA-Zπ.]+$/.test(g.trim()) ? `√${g.trim()}` : `√(${g.trim()})`));
+    s = s.replace(/\^\s*\{\s*([^{}]*?)\s*\}/g, (_, g) => (g === '2' ? '²' : g === '3' ? '³' : /^\\circ$/.test(g) ? '°' : /^-?[0-9a-zA-Z]+$/.test(g) ? '^' + g : `^(${g})`));
+    // 대분수: 숫자 + \frac{숫자}{숫자} (2\frac{1}{4} → 2 1/4). 문자가 섞이면(2\frac{x}{3}, x\frac{1}{2}) 대분수로 안 봄
+    s = s.replace(/(^|[^0-9a-zA-Z.^}])(\d+)\s*\\frac\s*\{\s*(\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, '$1$2 $3/$4');
+    s = s.replace(/(\d?)\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, (_, p, a, b) => `${p}${p && /^\s*\d+\s*$/.test(a) && /^\s*\d+\s*$/.test(b) ? ' ' : ''}${fracSide(a)}/${fracSide(b)}`);
+    if (s === before) break;
+  }
   s = s.replace(/sqrt\s*\(([^()]+)\)/gi, (_, g) => (/^[0-9a-zA-Z]+$/.test(g.trim()) ? `√${g.trim()}` : `√(${g.trim()})`));
-  // 대분수: 2\frac{1}{4} → 2 1/4
-  s = s.replace(/(\d+)\s*\\d?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1 $2/$3');
-  // 분수: \frac{a}{b} → a/b (중첩 2단계까지)
-  for (let i = 0; i < 2; i++) s = s.replace(/\\d?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2');
   // 기호 정리
-  s = s.replace(/\\pm\b/g, '±')
-    .replace(/\\leq?\b/g, '≤')
-    .replace(/\\geq?\b/g, '≥')
-    .replace(/\\neq?\b/g, '≠')
-    .replace(/\\(?:times|cdot)\b/g, '×')
-    .replace(/\\div\b/g, '÷')
-    .replace(/\\pi\b/g, 'π')
-    .replace(/\\angle\b/g, '∠')
-    .replace(/\^\s*\\circ\b/g, '°')
-    .replace(/\\circ\b/g, '°');
-  // 거듭제곱: ^{2}, ^2 → ², ^{3}, ^3 → ³, ^{n} → ^n
-  s = s.replace(/\^\s*\{\s*2\s*\}/g, '²')
-    .replace(/\^\s*\{\s*3\s*\}/g, '³')
-    .replace(/\^\s*\{\s*([^{}]+)\s*\}/g, '^$1')
-    .replace(/\^\s*2(?![0-9])/g, '²')
+  s = s.replace(/\\pm(?![a-zA-Z])\s*/g, '±')
+    .replace(/\\(?:leq?|leqslant)(?![a-zA-Z])\s*/g, '≤')
+    .replace(/\\(?:geq?|geqslant)(?![a-zA-Z])\s*/g, '≥')
+    .replace(/\\(?:neq?)(?![a-zA-Z])\s*/g, '≠')
+    .replace(/\\lt(?![a-zA-Z])\s*/g, '<').replace(/\\gt(?![a-zA-Z])\s*/g, '>')
+    .replace(/\\(?:times|cdot)(?![a-zA-Z])\s*/g, '×')
+    .replace(/\\div(?![a-zA-Z])\s*/g, '÷')
+    .replace(/\\pi(?![a-zA-Z])\s*/g, 'π')
+    .replace(/\\angle(?![a-zA-Z])\s*/g, '∠')
+    .replace(/\\degree(?![a-zA-Z])\s*/g, '°')
+    .replace(/\\%/g, '%')
+    .replace(/\\colon(?![a-zA-Z])\s*/g, ':')
+    .replace(/\^\s*\\circ(?![a-zA-Z])\s*/g, '°')
+    .replace(/\\circ(?![a-zA-Z])\s*/g, '°');
+  // 거듭제곱: ^2 → ², ^3 → ³ (^{n}은 위에서)
+  s = s.replace(/\^\s*2(?![0-9])/g, '²')
     .replace(/\^\s*3(?![0-9])/g, '³');
+  // 남은 묶음 괄호 {x} 정리
+  s = s.replace(/[{}]/g, '');
   return s.replace(/\s+/g, ' ').trim();
 }
 
