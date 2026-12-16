@@ -5,6 +5,7 @@ import { MAX_PET_XP, stageForXp, speciesById } from '../data/pets.js';
 import { FOODS, FAV_BONUS, REWARDS } from '../data/shop.js';
 import { CREATIVE } from '../data/missions.js';
 import { BIBLE_VERSES } from '../data/bible.js';
+import { IDIOMS, PROVERBS } from '../data/idioms.js';
 import { VOCAB_WORDS } from '../data/vocab.js';
 import { VOCAB_EXTRA } from '../data/vocab-extra.js';
 import { oatGateLeft } from './oat.js';
@@ -694,3 +695,90 @@ export function completeVerse(kidId, date, verse, mistakes = 0) {
   });
   return REWARDS.bible;
 }
+
+// ---------- 사자성어 · 속담 미션 (1일 1개, 반복 없이 풀 소진 후 복습 + 4문제 퀴즈) ----------
+// 저장: kids/{아이}/korean/{날짜} = { iid, pid, iw, pt, at, mistakes }
+export function idiomPool(kid) {
+  const grade = kid?.profile?.grade || 3;
+  return IDIOMS.filter((x) => (x.lv || 1) <= (grade >= 5 ? 2 : 1));
+}
+export function proverbPool(kid) {
+  const grade = kid?.profile?.grade || 3;
+  return PROVERBS.filter((x) => (x.lv || 1) <= (grade >= 5 ? 2 : 1));
+}
+function pickUnique(list, seed, learned, date) {
+  const pool = shuffle(list, seededRandom(seed));
+  let left = pool.filter((x) => !learned.has(x.id));
+  if (!left.length) left = pool; // 풀을 모두 끝냈으면 처음부터 복습
+  const n = daysBetween('2026-01-01', date);
+  return left[((n % left.length) + left.length) % left.length];
+}
+export function koreanFor(kid, date) {
+  const saved = ((kid.korean || {})[date]) || null;
+  const learnedI = new Set(Object.entries(kid.korean || {}).filter(([d, r]) => d < date && r && r.at && r.iid).map(([, r]) => r.iid));
+  const learnedP = new Set(Object.entries(kid.korean || {}).filter(([d, r]) => d < date && r && r.at && r.pid).map(([, r]) => r.pid));
+  const idiom = (saved && saved.iid && IDIOMS.find((x) => x.id === saved.iid))
+    || pickUnique(idiomPool(kid), 'idiom|' + kid.id, learnedI, date);
+  const proverb = (saved && saved.pid && PROVERBS.find((x) => x.id === saved.pid))
+    || pickUnique(proverbPool(kid), 'proverb|' + kid.id, learnedP, date);
+  return { idiom, proverb, learnedCount: learnedI.size };
+}
+export function koreanDone(kid, date) {
+  const r = ((kid.korean || {})[date]) || null;
+  return r && r.at ? r : null;
+}
+export function koreanQuiz(kid, date, pair) {
+  const { idiom, proverb } = pair;
+  const rnd = seededRandom(`kq|${kid.id}|${date}|${idiom.id}|${proverb.id}`);
+  const iOthers = shuffle(idiomPool(kid).filter((x) => x.id !== idiom.id), rnd);
+  const pOthers = shuffle(proverbPool(kid).filter((x) => x.id !== proverb.id), rnd);
+  const opts = (good, pool) => {
+    const bads = [];
+    const seen = new Set([good]);
+    for (const v of pool) {
+      if (!seen.has(v)) { seen.add(v); bads.push(v); if (bads.length === 3) break; }
+    }
+    return shuffle([good, ...bads], rnd);
+  };
+  return [
+    {
+      tag: '사자성어 · 뜻 맞추기',
+      q: `「${idiom.w} (${idiom.h})」의 뜻으로 알맞은 것은?`,
+      choices: opts(idiom.m, iOthers.map((x) => x.m)),
+      ans: idiom.m,
+      hint: idiom.c.join(' · ')
+    },
+    {
+      tag: '사자성어 · 상황 적용',
+      q: `다음 상황에 가장 어울리는 사자성어는?\n“${idiom.sit}”`,
+      choices: opts(`${idiom.w} (${idiom.h})`, iOthers.slice(3).map((x) => `${x.w} (${x.h})`)),
+      ans: `${idiom.w} (${idiom.h})`,
+      hint: idiom.m
+    },
+    {
+      tag: '속담 · 빈칸 완성',
+      q: `빈칸에 알맞은 말을 넣어 속담을 완성해 보세요.\n“${proverb.b}”`,
+      choices: opts(proverb.a, pOthers.map((x) => x.a)),
+      ans: proverb.a,
+      hint: proverb.m
+    },
+    {
+      tag: '속담 · 상황 적용',
+      q: `다음 상황에 가장 어울리는 속담은?\n“${proverb.sit}”`,
+      choices: opts(proverb.t, pOthers.slice(3).map((x) => x.t)),
+      ans: proverb.t,
+      hint: proverb.m
+    }
+  ];
+}
+export function completeKorean(kidId, date, pair, mistakes = 0) {
+  const kid = getKid(kidId);
+  if (koreanDone(kid, date)) return 0;
+  const id = `kr_${date.replace(/-/g, '')}`;
+  db.multi({
+    [`kids/${kidId}/korean/${date}`]: { iid: pair.idiom.id, pid: pair.proverb.id, iw: pair.idiom.w, pt: pair.proverb.t, at: Date.now(), mistakes: Number(mistakes) || 0 },
+    ...earn(kid, date, id, REWARDS.korean || 3, `[사자성어·속담] ${pair.idiom.w} · ${pair.proverb.t}`)
+  });
+  return REWARDS.korean || 3;
+}
+
