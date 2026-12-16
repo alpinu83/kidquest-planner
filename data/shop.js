@@ -22,6 +22,7 @@ export const REWARDS = {
   habit: 1,          // 생활 습관
   creative: 2,       // 창의 미션 (2.14: 3→2, 숙제 보상을 더 크게)
   bible: 3,          // 말씀 미션 (성경 구절 읽고 암송)
+  korean: 3,         // 오늘의 사자성어·속담 배우고 퀴즈 완료
   vocabDaily: 3,     // 오늘의 단어 학습 완료
   vocabPerfect: 1,   // 만점 보너스
   game: 1,           // 단어 게임 1판 (하루 최대 gameDailyCap)

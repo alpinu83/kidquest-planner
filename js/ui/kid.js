@@ -2,6 +2,7 @@ import { html, useState, useEffect, useRef, Icon, Emo, Ring, Bar, Modal, toast, 
 import { PetStage, EvolutionOverlay, EvolutionLine, MoodBadge, petDisplayName } from './pet.js';
 import { TaskList, DateNav, CreativeCards, MissionModal } from './missions.js';
 import { VerseCard, VerseModal } from './bible.js';
+import { KoreanCard, KoreanModal } from './idiom.js';
 import { VocabTab } from './vocab.js';
 import { TalkView, Avatar } from './talk.js';
 import { PetWorld, worldUsage } from './world.js';
@@ -216,6 +217,7 @@ function MissionsTab({ kid }) {
   const [mission, setMission] = useState(null);
   const [panel, setPanel] = useState('tasks');
   const [verseOpen, setVerseOpen] = useState(false);
+  const [koreanOpen, setKoreanOpen] = useState(false);
   const picks = M.creativePicks(kid, date);
   const day = (kid.creative || {})[date] || {};
   const allDone = picks.every((m) => M.creativeDone(kid, date, m.id));
@@ -231,6 +233,7 @@ function MissionsTab({ kid }) {
     <div class="card-body"><${CreativeCards} kid=${kid} date=${date} small=${true} onOpen=${setMission} /></div>
   </section>`;
   const verseCard = html`<${VerseCard} kid=${kid} date=${date} onOpen=${() => setVerseOpen(true)} />`;
+  const koreanCard = html`<${KoreanCard} kid=${kid} date=${date} onOpen=${() => setKoreanOpen(true)} />`;
   const gate = M.mathGate(kid);
   const overdueDates = [...new Set((gate.overdue || []).map((t) => t.date))].sort();
   return html`<div class="fit fade-in" style="display:flex;flex-direction:column;gap:12px">
@@ -239,10 +242,11 @@ function MissionsTab({ kid }) {
       <div style="display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px;scrollbar-width:none">${overdueDates.map((d) => html`<button key=${d} class=${'btn sm' + (d === date ? ' primary' : '')} style="flex:none;height:32px;padding:0 10px;font-size:13px;white-space:nowrap" onClick=${() => setDate(d)}>${Number(d.slice(5, 7))}/${Number(d.slice(8))} ${DAY_NAMES[dowOf(d)]} · ${gate.overdue.filter((t) => t.date === d).length}개</button>`)}</div>
     </div>`}
     <div class="row between wrap"><${DateNav} date=${date} setDate=${setDate} />
-      ${phone && html`<${Seg} items=${[{ id: 'tasks', label: `숙제 ${tasks.filter((t) => t.done).length}/${tasks.length}` }, { id: 'creative', label: '창의' }, { id: 'verse', label: M.verseDone(kid, date) ? '말씀 ✓' : '말씀' }]} value=${panel} onChange=${setPanel} />`}</div>
-    ${phone ? html`<div class="panel">${panel === 'tasks' ? tasksCard : panel === 'creative' ? creativeCard : verseCard}</div>`
-      : html`<div class="grid g-2 fill-row">${tasksCard}<div class="mis-right">${creativeCard}${verseCard}</div></div>`}
+      ${phone && html`<${Seg} items=${[{ id: 'tasks', label: `숙제 ${tasks.filter((t) => t.done).length}/${tasks.length}` }, { id: 'creative', label: '창의' }, { id: 'verse', label: M.verseDone(kid, date) ? '말씀 ✓' : '말씀' }, { id: 'korean', label: M.koreanDone(kid, date) ? '성어 ✓' : '성어·속담' }]} value=${panel} onChange=${setPanel} />`}</div>
+    ${phone ? html`<div class="panel">${panel === 'tasks' ? tasksCard : panel === 'creative' ? creativeCard : panel === 'korean' ? koreanCard : verseCard}</div>`
+      : html`<div class="grid g-2 fill-row">${tasksCard}<div class="mis-right">${creativeCard}${koreanCard}${verseCard}</div></div>`}
     ${verseOpen && html`<${VerseModal} kid=${kid} date=${date} onClose=${() => setVerseOpen(false)} />`}
+    ${koreanOpen && html`<${KoreanModal} kid=${kid} date=${date} onClose=${() => setKoreanOpen(false)} />`}
     ${mission && html`<${MissionModal} kid=${kid} date=${date} mission=${mission} onClose=${() => setMission(null)} />`}
   </div>`;
 }
