@@ -777,8 +777,8 @@ export function completeKorean(kidId, date, pair, mistakes = 0) {
   const id = `kr_${date.replace(/-/g, '')}`;
   db.multi({
     [`kids/${kidId}/korean/${date}`]: { iid: pair.idiom.id, pid: pair.proverb.id, iw: pair.idiom.w, pt: pair.proverb.t, at: Date.now(), mistakes: Number(mistakes) || 0 },
-    ...earn(kid, date, id, REWARDS.korean || 3, `[사자성어·속담] ${pair.idiom.w} · ${pair.proverb.t}`)
+    ...earn(kid, date, id, REWARDS.korean || 2, `[사자성어·속담] ${pair.idiom.w} · ${pair.proverb.t}`)
   });
-  return REWARDS.korean || 3;
+  return REWARDS.korean || 2;
 }
 

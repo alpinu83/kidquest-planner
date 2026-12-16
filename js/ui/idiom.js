@@ -2,6 +2,7 @@
 import { html, useState, useMemo, Icon, Emo, Modal, Bar, toast, celebrate, Reward } from './core.js';
 import * as M from '../model.js';
 import { speak, sfx, vibrate, todayKey, hhmm } from '../util.js';
+import { REWARDS } from '../../data/shop.js';
 
 export function KoreanCard({ kid, date, onOpen }) {
   const pair = M.koreanFor(kid, date);
@@ -15,7 +16,7 @@ export function KoreanCard({ kid, date, onOpen }) {
         <div class="kr-ref">${pair.idiom.w} <span class="kr-hanja">${pair.idiom.h}</span></div>
         <div class="kr-pre">${pair.proverb.t}</div>
       </div>
-      ${done ? html`<span class="badge good"><${Icon} name="check" size=${14} />완료</span>` : html`<${Reward} n=${3} />`}
+      ${done ? html`<span class="badge good"><${Icon} name="check" size=${14} />완료</span>` : html`<${Reward} n=${REWARDS.korean} />`}
     </button>
   </section>`;
 }
@@ -91,7 +92,7 @@ export function KoreanModal({ kid, date, onClose }) {
           <span class=${step === 'quiz' ? 'on' : step === 'done' ? 'ok' : ''}>2. 퀴즈 4문제</span>
           <span class=${step === 'done' ? 'ok' : ''}>3. 완료</span>
         </div>
-        <${Reward} n=${3} />
+        <${Reward} n=${REWARDS.korean} />
       </div>
 
       ${step === 'learn' && html`
