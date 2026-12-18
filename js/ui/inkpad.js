@@ -52,17 +52,30 @@ export function supFix(text, strokes) {
 // ② 한 줄로 쓴 분수(빗금 /): 빗금 오른쪽 = 분모, 왼쪽에서 크게 띄운 곳 앞 = 자연수, 뒤 = 분자
 const boxOf = (s) => { const xs = s.map((p) => p[0]), ys = s.map((p) => p[1]); const b = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; b.w = b.x1 - b.x0; b.h = b.y1 - b.y0; b.cx = (b.x0 + b.x1) / 2; b.cy = (b.y0 + b.y1) / 2; return b; };
 const spanW = (os) => (os.length ? Math.max(...os.map((o) => o.b.x1)) - Math.min(...os.map((o) => o.b.x0)) : 0);
+// 가로 막대: 비스듬해도(25도까지) 곧은 선이면 막대로 봄 (2.20.4: 아이가 살짝 기울여 그으면 못 찾던 문제)
+function isBar(o) {
+  const { s, b } = o;
+  if (b.w < 16 || b.h > Math.max(7, b.w * 0.47)) return false;
+  const [x1, y1] = s[0], [x2, y2] = s[s.length - 1];
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < b.w * 0.8) return false; // 갔다가 되돌아온 선은 아님
+  let far = 0;
+  for (const [x, y] of s) far = Math.max(far, Math.abs((y2 - y1) * x - (x2 - x1) * y + x2 * y1 - y2 * x1) / len);
+  return far <= Math.max(4, len * 0.15);
+}
 function stacked(all) {
-  const isBar = (b) => b.w >= 18 && b.h <= Math.max(7, b.w * 0.2);
-  const bars = all.filter((o) => isBar(o.b)).sort((a, c) => c.b.w - a.b.w); // 긴 막대부터 (5의 윗줄 같은 짧은 줄은 뒤로)
+  const bars = all.filter(isBar).sort((a, c) => c.b.w - a.b.w); // 긴 막대부터 (5의 윗줄 같은 짧은 줄은 뒤로)
   const used = new Set(); const fr = [];
   for (const bar of bars) {
     if (used.has(bar)) continue;
-    const { x0, x1, w, cy } = bar.b; const pad = w * 0.15;
-    const near = all.filter((o) => o !== bar && !used.has(o) && o.b.cx >= x0 - pad && o.b.cx <= x1 + pad);
-    const up = near.filter((o) => o.b.cy < cy - 2), dn = near.filter((o) => o.b.cy > cy + 2);
+    const { x0, x1, w } = bar.b; const pad = w * 0.15;
+    const [bx1, by1] = bar.s[0], [bx2, by2] = bar.s[bar.s.length - 1];
+    const yAt = (x) => (bx2 === bx1 ? (by1 + by2) / 2 : by1 + ((by2 - by1) * (x - bx1)) / (bx2 - bx1)); // 비스듬한 막대의 그 위치 높이
+    const cross = (o) => { const y = yAt(o.b.cx); return Math.min(y - o.b.y0, o.b.y1 - y) > o.b.h * 0.25; }; // 막대를 위아래로 크게 가로지르는 획(옆의 자연수 1 등)은 분자·분모 아님
+    const near = all.filter((o) => o !== bar && !used.has(o) && o.b.cx >= x0 - pad && o.b.cx <= x1 + pad && !cross(o));
+    const up = near.filter((o) => o.b.cy < yAt(o.b.cx) - 2), dn = near.filter((o) => o.b.cy > yAt(o.b.cx) + 2);
     if (!up.length || !dn.length) continue; // 빼기(-)·등호(=)는 위아래 중 한쪽이 비어 있음
-    if (w < Math.max(spanW(up), spanW(dn)) * 0.6) continue; // 분자·분모보다 너무 짧으면 분수 막대가 아님
+    if (w < Math.max(spanW(up), spanW(dn)) * 0.5) continue; // 분자·분모보다 너무 짧으면 분수 막대가 아님
     [bar, ...up, ...dn].forEach((o) => used.add(o));
     const xs = [bar, ...up, ...dn].map((o) => o.b);
     fr.push({ x0: Math.min(...xs.map((b) => b.x0)), x1: Math.max(...xs.map((b) => b.x1)), num: up.map((o) => o.s), den: dn.map((o) => o.s) });
@@ -111,7 +124,10 @@ async function recognizeParts(parts, w, h, al) {
     const c = await recognize(sk, w, h, 'en');
     const l = [...new Set(c.map((x) => pickNum([x], al)).filter(Boolean).map((x) => x.replace(/\s+/g, '')).filter((x) => /[0-9a-zA-Zπ√]/.test(x) && !/^[.,]|[.,]$/.test(x) && !x.includes('/')))];
     const dg = l.filter((x) => /^\d+$/.test(x));
-    return dg.length ? [...dg, ...l.filter((x) => !dg.includes(x))] : l.length ? l : ['?'];
+    if (dg.length) return [...dg, ...l.filter((x) => !dg.includes(x))];
+    if (l.length) return l;
+    const raw = c.map((x) => pickNum([x], al).replace(/[\s/.,]+/g, '')).find(Boolean); // 걸러서 남은 게 없으면 첫 후보라도 (통째 인식으로 돌아가지 않게)
+    return [raw || '?'];
   };
   const got = await Promise.all(parts.map(async (p) => (p.ink ? { ink: await one(p.ink) } : { num: await one(p.num), den: await one(p.den) })));
   const build = (pick) => {
