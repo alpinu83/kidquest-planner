@@ -10,8 +10,7 @@ const FIX = { l: '1', I: '1', '|': '1', i: '1', ']': '1', '[': '1', '!': '1', O:
 const NUM_OK = /^[0-9\s\/.,()+\-<>=×√²³π°∠≤≥:]+$/;
 
 // 비스듬한 직선 한 획이 있으면 분수 빗금(/)으로 봄 (1과 헷갈리지 않게)
-function hasSlash(strokes) {
-  return strokes.some((s) => {
+function isSlash(s) {
     if (s.length < 2) return false;
     const [x1, y1] = s[0], [x2, y2] = s[s.length - 1];
     const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
@@ -20,8 +19,8 @@ function hasSlash(strokes) {
     let far = 0;
     for (const [x, y] of s) far = Math.max(far, Math.abs(dy * x - dx * y + x2 * y1 - y2 * x1) / len);
     return far / len < 0.12;
-  });
 }
+const hasSlash = (strokes) => strokes.some(isSlash);
 // 문자식 칸(x, y, a, ∠A…)은 영어 글자도 받음. 이때 l·O·S 같은 글자는 숫자로 안 바꿈
 const AL_OK = /^[0-9a-zA-Z\s\/.,()+\-<>=√²³π°∠≤≥≠∥⊥:^|]+$/;
 const FIX_AL = { '×': 'x', '÷': '/', '\\': '/', '·': '.', '，': ',', '!': '1', ']': '1', '[': '1' };
@@ -45,6 +44,88 @@ export function supFix(text, strokes) {
   // 앞 글자보다 작고(0.75배 미만), 아래 끝이 앞 글자 가운데보다 위에 있으면 제곱
   if (ah > 0 && zh < ah * 0.75 && z.y1 < a.y0 + ah * 0.6) return t.slice(0, -1) + SUP[t[t.length - 1]];
   return t;
+}
+
+// ---------- 분수 덩어리 나누기 (2.20.3) ----------
+// "1 2/5"를 통째로 인식하면 "125", "12/5", "1215"처럼 섞여 나옴 → 자연수·분자·분모를 따로 인식해서 합침
+// ① 위아래로 쓴 분수: 가로 막대 위 = 분자, 아래 = 분모, 막대 왼쪽 = 자연수
+// ② 한 줄로 쓴 분수(빗금 /): 빗금 오른쪽 = 분모, 왼쪽에서 크게 띄운 곳 앞 = 자연수, 뒤 = 분자
+const boxOf = (s) => { const xs = s.map((p) => p[0]), ys = s.map((p) => p[1]); const b = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; b.w = b.x1 - b.x0; b.h = b.y1 - b.y0; b.cx = (b.x0 + b.x1) / 2; b.cy = (b.y0 + b.y1) / 2; return b; };
+const spanW = (os) => (os.length ? Math.max(...os.map((o) => o.b.x1)) - Math.min(...os.map((o) => o.b.x0)) : 0);
+function stacked(all) {
+  const isBar = (b) => b.w >= 18 && b.h <= Math.max(7, b.w * 0.2);
+  const bars = all.filter((o) => isBar(o.b)).sort((a, c) => c.b.w - a.b.w); // 긴 막대부터 (5의 윗줄 같은 짧은 줄은 뒤로)
+  const used = new Set(); const fr = [];
+  for (const bar of bars) {
+    if (used.has(bar)) continue;
+    const { x0, x1, w, cy } = bar.b; const pad = w * 0.15;
+    const near = all.filter((o) => o !== bar && !used.has(o) && o.b.cx >= x0 - pad && o.b.cx <= x1 + pad);
+    const up = near.filter((o) => o.b.cy < cy - 2), dn = near.filter((o) => o.b.cy > cy + 2);
+    if (!up.length || !dn.length) continue; // 빼기(-)·등호(=)는 위아래 중 한쪽이 비어 있음
+    if (w < Math.max(spanW(up), spanW(dn)) * 0.6) continue; // 분자·분모보다 너무 짧으면 분수 막대가 아님
+    [bar, ...up, ...dn].forEach((o) => used.add(o));
+    const xs = [bar, ...up, ...dn].map((o) => o.b);
+    fr.push({ x0: Math.min(...xs.map((b) => b.x0)), x1: Math.max(...xs.map((b) => b.x1)), num: up.map((o) => o.s), den: dn.map((o) => o.s) });
+  }
+  if (!fr.length) return null;
+  fr.sort((a, c) => a.x0 - c.x0);
+  const rest = all.filter((o) => !used.has(o));
+  const mid = fr.map((f) => (f.x0 + f.x1) / 2);
+  const parts = [];
+  for (let i = 0; i <= fr.length; i++) {
+    const g = rest.filter((o) => o.b.cx > (i ? mid[i - 1] : -Infinity) && o.b.cx <= (i < fr.length ? mid[i] : Infinity)).map((o) => o.s);
+    if (g.length) parts.push({ ink: g });
+    if (i < fr.length) parts.push({ num: fr[i].num, den: fr[i].den });
+  }
+  return parts;
+}
+// 획을 글자 단위로 묶기 (옆으로 겹치는 획은 한 글자)
+function chars(os) {
+  const g = [];
+  for (const o of [...os].sort((a, c) => a.b.x0 - c.b.x0)) { const l = g[g.length - 1]; if (l && o.b.x0 < l.x1 - 2) { l.x1 = Math.max(l.x1, o.b.x1); l.h = Math.max(l.h, o.b.h); l.s.push(o.s); } else g.push({ x0: o.b.x0, x1: o.b.x1, h: o.b.h, s: [o.s] }); }
+  return g;
+}
+function inline(all) {
+  const sl = all.filter((o) => isSlash(o.s));
+  if (sl.length !== 1) return null;
+  const s = sl[0];
+  const left = all.filter((o) => o !== s && o.b.cx < s.b.cx), right = all.filter((o) => o !== s && o.b.cx > s.b.cx);
+  if (!left.length || !right.length) return null;
+  const cs = chars(left);
+  let cut = -1, best = 0;
+  const hh = Math.max(...cs.map((c) => c.h), 1);
+  for (let i = 1; i < cs.length; i++) { const gap = cs[i].x0 - cs[i - 1].x1; if (gap > best) { best = gap; cut = i; } }
+  const parts = [];
+  if (cut > 0 && best > hh * 0.4) { parts.push({ ink: cs.slice(0, cut).flatMap((c) => c.s) }); parts.push({ num: cs.slice(cut).flatMap((c) => c.s), den: right.map((o) => o.s) }); }
+  else parts.push({ num: left.map((o) => o.s), den: right.map((o) => o.s) });
+  return parts;
+}
+export function splitFrac(strokes) {
+  const all = strokes.filter((s) => s.length > 1).map((s) => ({ s, b: boxOf(s) }));
+  if (all.length < 2) return null;
+  return stacked(all) || inline(all);
+}
+// 덩어리마다 따로 인식해서 합침 → 후보 목록 (첫 번째가 가장 그럴듯한 것). 분자·분모·자연수는 숫자만 된 후보를 먼저
+async function recognizeParts(parts, w, h, al) {
+  const one = async (sk) => {
+    const c = await recognize(sk, w, h, 'en');
+    const l = [...new Set(c.map((x) => pickNum([x], al)).filter(Boolean).map((x) => x.replace(/\s+/g, '')).filter((x) => /[0-9a-zA-Zπ√]/.test(x) && !/^[.,]|[.,]$/.test(x) && !x.includes('/')))];
+    const dg = l.filter((x) => /^\d+$/.test(x));
+    return dg.length ? [...dg, ...l.filter((x) => !dg.includes(x))] : l.length ? l : ['?'];
+  };
+  const got = await Promise.all(parts.map(async (p) => (p.ink ? { ink: await one(p.ink) } : { num: await one(p.num), den: await one(p.den) })));
+  const build = (pick) => {
+    let s = '';
+    got.forEach((g, i) => {
+      const k = pick[i] || 0;
+      if (g.ink) s += g.ink[Math.min(k, g.ink.length - 1)];
+      else { const n = g.num[Math.min(k === 1 ? 1 : 0, g.num.length - 1)], d = g.den[Math.min(k === 2 ? 1 : 0, g.den.length - 1)]; if (s && /\d$/.test(s)) s += ' '; s += n + '/' + d; }
+    });
+    return s.trim();
+  };
+  const list = [build([])];
+  got.forEach((g, i) => { for (const k of g.ink ? [1] : [1, 2]) { const pick = []; pick[i] = k; list.push(build(pick)); } }); // 한 덩어리만 다른 후보로 바꾼 것들 (이 글자였나요?)
+  return [...new Set(list.filter((x) => x && !x.includes('?')))];
 }
 
 async function recognize(strokes, w, h, lang) {
@@ -113,11 +194,16 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, al = false
     const stale = () => myGen !== gen.current || myRun !== runSeq.current;
     setBusy(true);
     try {
-      const cands = await recognize(sk, r.width, r.height, ko ? 'ko' : 'en');
+      // 분수(위아래로 쓴 것, 빗금으로 쓴 것)는 자연수·분자·분모를 따로 인식해서 합침
+      const parts = ko ? null : splitFrac(sk);
+      let list = parts ? await recognizeParts(parts, r.width, r.height, al) : [];
+      if (!list.length) {
+        const cands = await recognize(sk, r.width, r.height, ko ? 'ko' : 'en');
+        list = ko ? cands.map((x) => String(x).trim()).filter(Boolean) : [...new Set(cands.map((x) => pickNum([x], al)).filter(Boolean))];
+        if (!ko) list = [...new Set(list.map((x) => supFix(x, sk)))];
+        if (!ko && hasSlash(sk)) { const w = list.filter((x) => x.includes('/')); if (w.length) list = [...w, ...list.filter((x) => !x.includes('/'))]; }
+      }
       if (stale()) { if (myRun === runSeq.current) setBusy(false); return; } // 아이가 이어 쓰는 중: 다음에 손 뗄 때 전부 다시 인식
-      let list = ko ? cands.map((x) => String(x).trim()).filter(Boolean) : [...new Set(cands.map((x) => pickNum([x], al)).filter(Boolean))];
-      if (!ko) list = [...new Set(list.map((x) => supFix(x, sk)))];
-      if (!ko && hasSlash(sk)) { const w = list.filter((x) => x.includes('/')); if (w.length) list = [...w, ...list.filter((x) => !x.includes('/'))]; }
       if (!list.length) { setAlts([]); onKey && onKey('miss'); }
       else { onText(list[0], 0); last.current = list[0]; setAlts(list.slice(1, 5)); }
     } catch (_) { if (stale()) { if (myRun === runSeq.current) setBusy(false); return; } onKey && onKey('fail'); }
