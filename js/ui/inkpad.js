@@ -3,7 +3,7 @@
 import { html, useState, useEffect, useRef, Icon } from './core.js';
 
 const URL_HW = 'https://inputtools.google.com/request?ime=handwriting&app=kidquest&cs=1&oe=UTF-8';
-const WAIT_MS = 750; // 손을 떼고 이만큼 쉬면 인식
+const WAIT_MS = 1300; // 손을 떼고 이만큼 쉬면 인식 (대분수 1 2/5처럼 글자 사이에 오래 멈춰도 끊기지 않게, 2.20.2)
 
 // 숫자 모드에서 자주 헷갈리는 글자 바로잡기
 const FIX = { l: '1', I: '1', '|': '1', i: '1', ']': '1', '[': '1', '!': '1', O: '0', o: '0', D: '0', Q: '0', Z: '2', z: '2', S: '5', s: '5', b: '6', G: '6', g: '9', q: '9', B: '8', T: '7', '÷': '/', '\\': '/', '·': '.', '，': ',' };
@@ -67,6 +67,8 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, al = false
   const cur = useRef(null);
   const t0 = useRef(0);
   const timer = useRef(null);
+  const gen = useRef(0); // 획을 새로 그을 때마다 +1 (인식 중에 이어 쓰면 그 결과는 버림)
+  const runSeq = useRef(0); // 가장 최근 인식만 칸에 넣기 (같은 글씨를 두 번 넣지 않게)
   const [ko, setKo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [alts, setAlts] = useState([]); // 다른 후보
@@ -87,6 +89,7 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, al = false
   const pt = (e) => { const r = cv.current.getBoundingClientRect(); return [Math.round(e.clientX - r.left), Math.round(e.clientY - r.top), Date.now() - t0.current]; };
   function down(e) {
     e.preventDefault(); clearTimeout(timer.current);
+    gen.current += 1;
     try { cv.current.setPointerCapture(e.pointerId); } catch (_) {}
     if (!strokes.current.length) t0.current = Date.now();
     cur.current = [pt(e)]; strokes.current.push(cur.current);
@@ -105,17 +108,20 @@ export function InkPad({ onText, onKey, height = 150, autoKo = false, al = false
   async function run() {
     if (!strokes.current.length) return;
     const c = cv.current; const r = c.getBoundingClientRect();
-    const sk = strokes.current;
+    const sk = strokes.current.slice(); // 지금까지 쓴 획 (인식 중에 이어 쓴 획은 안 섞임)
+    const myGen = gen.current, myRun = ++runSeq.current;
+    const stale = () => myGen !== gen.current || myRun !== runSeq.current;
     setBusy(true);
     try {
       const cands = await recognize(sk, r.width, r.height, ko ? 'ko' : 'en');
+      if (stale()) { if (myRun === runSeq.current) setBusy(false); return; } // 아이가 이어 쓰는 중: 다음에 손 뗄 때 전부 다시 인식
       let list = ko ? cands.map((x) => String(x).trim()).filter(Boolean) : [...new Set(cands.map((x) => pickNum([x], al)).filter(Boolean))];
       if (!ko) list = [...new Set(list.map((x) => supFix(x, sk)))];
       if (!ko && hasSlash(sk)) { const w = list.filter((x) => x.includes('/')); if (w.length) list = [...w, ...list.filter((x) => !x.includes('/'))]; }
       if (!list.length) { setAlts([]); onKey && onKey('miss'); }
       else { onText(list[0], 0); last.current = list[0]; setAlts(list.slice(1, 5)); }
-    } catch (_) { onKey && onKey('fail'); }
-    if (strokes.current === sk) clearInk();
+    } catch (_) { if (stale()) { if (myRun === runSeq.current) setBusy(false); return; } onKey && onKey('fail'); }
+    clearInk(); // 이어 쓴 획이 없을 때만 여기까지 옴
     setBusy(false);
   }
   function pickAlt(a) { onText(a, last.current.length); last.current = a; setAlts([]); }
