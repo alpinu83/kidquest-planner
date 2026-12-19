@@ -122,7 +122,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const f = target(); if (!f) return toast('먼저 답 칸을 눌러 주세요', 'Thinking face');
     sfx('tap');
     if (isMf(f)) { mathAct(f.el, act); return; }
-    const ins = act[0] === 'type' ? act[1] : PLAIN[act[1]] || '';
+    const ins = act[0] === 'type' ? act[1] : act[0] === 'unit' ? act[2] : PLAIN[act[1]] || '';
     if (!ins) return;
     const el = f.el; const v = el.value || '';
     const a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length;

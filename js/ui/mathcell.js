@@ -112,7 +112,8 @@ export function mathAct(el, act) {
     try { if (el.position >= el.lastOffset) { el.executeCommand('moveToMathfieldStart'); el.executeCommand('moveToNextPlaceholder'); } } catch (_) {}
   }
   try {
-    if (kind === 'type') el.executeCommand(['typedText', arg, { focus: true, feedback: false, simulateKeystroke: true }]);
+    if (kind === 'unit') { for (let k = 0; k < 4; k++) el.executeCommand('moveAfterParent'); el.executeCommand(['insert', arg, { focus: true, feedback: false, format: 'latex', selectionMode: 'after' }]); }
+    else if (kind === 'type') el.executeCommand(['typedText', arg, { focus: true, feedback: false, simulateKeystroke: true }]);
     else if (kind === 'ins') el.executeCommand(['insert', arg, { focus: true, feedback: false, format: 'latex', selectionMode: arg.includes('#?') ? 'placeholder' : 'after' }]);
     else if (kind === 'cmd') el.executeCommand(arg);
     else if (kind === 'clear') { el.value = ''; }
@@ -131,8 +132,9 @@ const L3 = [K('√', ['ins', '\\sqrt{#?}']), K('xⁿ', ['cmd', 'moveToSuperscrip
 
 // 단위 버튼 (늘 같은 버튼: 문제마다 바뀌지 않아서 답에 단위가 있는지 드러나지 않음). 답지에 단위가 있으면 단위까지 맞아야 정답
 // \operatorname로 넣어야 뒤에 숫자를 이어 적어도 단위 밖으로 나가고, 지우기 한 번에 단위가 통째로 지워짐
-const UN = (t, lx) => K(t, ['ins', '\\,\\operatorname{' + lx + '}']);
-const UNITS_KB = [UN('cm', 'cm'), UN('m', 'm'), UN('mm', 'mm'), UN('km', 'km'), K('cm²', ['ins', '\\,\\operatorname{cm}^{2}']), K('m²', ['ins', '\\,\\operatorname{m}^{2}']), K('km²', ['ins', '\\,\\operatorname{km}^{2}']), K('cm³', ['ins', '\\,\\operatorname{cm}^{3}']), K('m³', ['ins', '\\,\\operatorname{m}^{3}']), UN('g', 'g'), UN('kg', 'kg'), UN('mL', 'mL'), UN('L', 'L'), UN('개', '개'), UN('명', '명'), UN('원', '원'), UN('배', '배'), UN('점', '점'), UN('번', '번'), UN('시간', '시간'), UN('분', '분'), UN('초', '초')];
+// 단위는 분수·제곱·√ 안이 아니라 바깥에 붙임 (분모 18을 적고 km를 누르면 18 km가 분모에 들어가 틀림이 됐음: 서완 응용 108쪽 37번)
+const UN = (t, lx, sup = '') => K(t, ['unit', '\\,\\operatorname{' + lx + '}' + (sup ? '^{' + sup + '}' : ''), ' ' + t]);
+const UNITS_KB = [UN('cm', 'cm'), UN('m', 'm'), UN('mm', 'mm'), UN('km', 'km'), UN('cm²', 'cm', '2'), UN('m²', 'm', '2'), UN('km²', 'km', '2'), UN('cm³', 'cm', '3'), UN('m³', 'm', '3'), UN('g', 'g'), UN('kg', 'kg'), UN('mL', 'mL'), UN('L', 'L'), UN('개', '개'), UN('명', '명'), UN('원', '원'), UN('배', '배'), UN('점', '점'), UN('번', '번'), UN('시간', '시간'), UN('분', '분'), UN('초', '초')];
 const DEG = K('°', ['ins', '^{\\circ}']);
 
 // props: level 1~3 · setLevel · pen(손글씨 중: 숫자·지우기는 손글씨판에 있음) · onAct(act) · onKey('back'|'clear'|'next'|'left'|'right'|'ko')

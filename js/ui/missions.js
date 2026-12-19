@@ -26,10 +26,11 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
   const [fixFor, setFixFor] = useState(null);
   const [sheets, setSheets] = useState({}); // 할일ID → 정답표 묶음 (없으면 null)
   useEffect(() => {
-    if (editable) return;
     let on = true;
     for (const t of tasks) {
-      if (!OC.wantsCheck(kid, date, t) || (t.id in sheets)) continue;
+      // 아이 화면: 채점할 숙제 · 아빠 화면도: 채점을 시작한 숙제(진행률 보여 주기)
+      const c0 = OC.checkOf(kid, date, t.id);
+      if ((t.id in sheets) || !((!editable && OC.wantsCheck(kid, date, t)) || (c0 && c0.status === 'open'))) continue;
       OC.sheetFor(t).then((sh) => on && setSheets((s) => ({ ...s, [t.id]: sh || null }))).catch(() => on && setSheets((s) => ({ ...s, [t.id]: null })));
     }
     return () => { on = false; };
@@ -138,7 +139,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
           ${t.rec && t.rec.book && html`<button class="tm-rec" style="background:#EEF2FF;color:#3730A3" title="눌러서 기록 고치기" onClick=${() => setRecFor({ t, mode: 'edit' })}>📖 ${t.rec.book}${t.rec.total ? ` · ${t.rec.correct}/${t.rec.total} (${Math.round((t.rec.correct / t.rec.total) * 100)}%)` : ''}</button>`}
           ${!t.done && t.record === 'book' && html`<span>✏️ 책 제목·점수 기록 후 완료</span>`}
           ${(() => { const c = OC.checkOf(kid, date, t.id); if (!c) return ''; const n = Object.values(c.q || {}).filter((v) => v && v.st === 'ok').length;
-            if (c.status === 'open' && !t.done) return html`<span class="tm-rec" style="background:#FFF7ED;color:#9A3412">채점 중 · 맞음 ${n}</span>`;
+            if (c.status === 'open') { const p = OC.progressOf(c, sheets[t.id]); const tried = p.ok + p.bad + p.lock + p.chk; const bad = p.bad + p.lock; const dad = p.chk + p.hold; return html`<span class="tm-rec" style="background:#FFF7ED;color:#9A3412" title="숙제를 다 안 했어도 채점한 만큼 보여 줘요"><span>${p.total ? `총 ${p.total}문제, ` : ''}${tried}문제 채점, <b style="color:#15803D">맞음 ${p.ok}</b>, <b style="color:#BE123C">틀림 ${bad}</b>${dad ? `, 아빠 확인 ${dad}` : ''}</span></span>`; }
             if (c.status === 'pass') return html`<span class="tm-rec" style="background:#F0FDF4;color:#15803D">✓ 답 채점 통과${c.wrong && c.wrong.length ? ` · 고친 문제 ${c.wrong.length}` : ''}</span>`;
             if (c.status === 'skip') return html`<span class="tm-rec" style="background:#FFFBEB;color:#9A6100">아빠 채점 기다림</span>`;
             if (c.status === 'fix') return html`<button class="tm-rec" style="background:#FFF1F2;color:#BE123C" onClick=${() => setFixFor({ ...c, date, taskId: t.id })}>✏️ 아빠가 표시: ${c.fix} 다시 풀기</button>`;
