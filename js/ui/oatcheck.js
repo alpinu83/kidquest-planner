@@ -181,7 +181,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       const todo = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b }))).filter((it) => !it.hold && !stOf(it).done && !(cur[it.key] || []).some(filled));
       if (!todo.length) break;
       let r;
-      try { r = await AI.readPhoto(list[k], todo, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', ') }); } catch (_) { r = { error: 'fail' }; }
+      try { r = await AI.readPhoto(list[k], todo, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', '), keepUnit: neutral }); } catch (_) { r = { error: 'fail' }; }
       if (r.error) { err = r.error; break; }
       const got = Object.entries(r.read || {});
       const guesses = Object.entries(r.guess || {});
@@ -246,7 +246,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       }
       const patched = {};
       for (const [im, group] of byImg.entries()) {
-        const vr = await AI.verifyPhoto(im, group, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', ') });
+        const vr = await AI.verifyPhoto(im, group, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', '), keepUnit: neutral });
         if (vr.ok) {
           if (vr.fixed) Object.assign(patched, vr.fixed);
           if (vr.unsure && vr.unsure.length) unsureKeys.push(...vr.unsure);
