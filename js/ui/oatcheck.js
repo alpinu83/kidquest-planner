@@ -389,7 +389,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     <div class="stack" style="gap:10px" ref=${box}>
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
-        <div class="tiny muted" style="margin-top:4px">${neutral ? '칸마다 답 하나씩 · 분수·대분수·√·제곱은 아래 수식 버튼으로 만들어요 · 한글 답은 [가 한글] · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요' : '칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위는 안 써도 돼요 · 안 푼 문제는 비워 둬요'}</div></div></div>
+        <div class="tiny muted" style="margin-top:4px">${neutral ? '칸마다 답 하나씩 · 분수·대분수·√·제곱은 아래 수식 버튼으로 만들어요 · 한글 답은 [가 한글] · ①은 1, ㉠은 ㄱ · 단위가 있는 답은 단위 버튼으로 단위까지 적어야 맞아요 · 안 푼 문제는 비워 둬요' : '칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위가 있는 답은 단위까지 적어야 맞아요 · 안 푼 문제는 비워 둬요'}</div></div></div>
       ${dad && html`<div class="row wrap" style="gap:8px;align-items:center;padding:10px 12px;border:2px solid #15803D;border-radius:12px;background:#F0FDF4">
         <${Emo} name="Memo" size=${22} /><div class="grow small" style="min-width:200px"><b>아빠가 책에 채점한 대로 넣어요.</b> 문제마다 <b style="color:#15803D">○ 맞음</b> 또는 <b style="color:#BE123C">✗ 틀림</b>을 누르고 <b>아빠 채점 저장</b>을 눌러요. 틀린 문제는 오답노트에 들어가고, 다시 풀어서 아빠께 채점받은 뒤 또 넣어요.</div>
         <button class="btn sm" onClick=${() => { setDad(false); setMarks({}); }}>답 입력으로 돌아가기</button></div>`}

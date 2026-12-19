@@ -128,6 +128,12 @@ const L1 = [K('.', ['type', '.']), K('분수', ['ins', '\\frac{#?}{#?}'], '분�
 const L2 = [K('+', ['type', '+']), K('−', ['type', '-']), K('(', ['type', '(']), K(')', ['type', ')']), K(',', ['type', ',']), K(':', ['type', ':']), K('π', ['ins', '\\pi']), K('°', ['ins', '^{\\circ}'])];
 const L3 = [K('√', ['ins', '\\sqrt{#?}']), K('xⁿ', ['cmd', 'moveToSuperscript'], '제곱 (위 작은 칸)'), K('x²', ['ins', '^{2}']), K('x', ['type', 'x']), K('y', ['type', 'y']), K('a', ['type', 'a']), K('b', ['type', 'b']), K('±', ['ins', '\\pm']), K('≤', ['ins', '\\le']), K('≥', ['ins', '\\ge']), K('≠', ['ins', '\\ne']), K('∠', ['ins', '\\angle'])];
 
+// 단위 버튼 (늘 같은 버튼: 문제마다 바뀌지 않아서 답에 단위가 있는지 드러나지 않음). 답지에 단위가 있으면 단위까지 맞아야 정답
+// \operatorname로 넣어야 뒤에 숫자를 이어 적어도 단위 밖으로 나가고, 지우기 한 번에 단위가 통째로 지워짐
+const UN = (t, lx) => K(t, ['ins', '\\,\\operatorname{' + lx + '}']);
+const UNITS_KB = [UN('cm', 'cm'), UN('m', 'm'), UN('mm', 'mm'), UN('km', 'km'), K('cm²', ['ins', '\\,\\operatorname{cm}^{2}']), K('m²', ['ins', '\\,\\operatorname{m}^{2}']), K('km²', ['ins', '\\,\\operatorname{km}^{2}']), K('cm³', ['ins', '\\,\\operatorname{cm}^{3}']), K('m³', ['ins', '\\,\\operatorname{m}^{3}']), UN('g', 'g'), UN('kg', 'kg'), UN('mL', 'mL'), UN('L', 'L'), UN('개', '개'), UN('명', '명'), UN('원', '원'), UN('배', '배'), UN('점', '점'), UN('번', '번'), UN('시간', '시간'), UN('분', '분'), UN('초', '초')];
+const DEG = K('°', ['ins', '^{\\circ}']);
+
 // props: level 1~3 · setLevel · pen(손글씨 중: 숫자·지우기는 손글씨판에 있음) · onAct(act) · onKey('back'|'clear'|'next'|'left'|'right'|'ko')
 export function MathKb({ level = 1, setLevel, pen = false, onAct, onKey, koOn = false }) {
   const syms = [...L1, ...(level >= 2 ? L2 : []), ...(level >= 3 ? L3 : [])];
@@ -136,6 +142,7 @@ export function MathKb({ level = 1, setLevel, pen = false, onAct, onKey, koOn = 
   return html`<div class="stack kq-kbw" style="gap:5px">
     ${!pen && html`<div class="row wrap kq-kbd" style="gap:4px;align-items:center">${DIGITS.map((x) => b(x))}</div>`}
     <div class="row wrap kq-kbs" style="gap:4px;align-items:center">${syms.map((x) => b(x))}</div>
+    <div class="row wrap kq-kbu" style="gap:4px;align-items:center"><span class="tiny muted" style="margin-right:2px">단위</span>${[...(level >= 2 ? [] : [DEG]), ...UNITS_KB].map((x) => b(x, 'min-width:0;padding:0 8px'))}</div>
     <div class="row wrap" style="gap:4px;align-items:center">
       ${c('left', '←')}${c('right', '→')}
       ${!pen && c('back', '⌫ 지우기', 'font-weight:700')}
