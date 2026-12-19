@@ -124,7 +124,7 @@ export function normMath(v) {
 }
 
 const KD = { mixed: 'mixed', frac: 'frac', coord: 'coord', sign: 'sign', num: 'num' };
-const TRAILING_UNIT = /\s*(?:cm²|cm³|m²|m³|cm|mm|km|m|kg|mg|g|mL|ml|L|°C|℃|°|원|개|명|권|대|봉지|상자|자루|장|살|마리|도|배|쪽|번|회|일|주|년|점|층|가지|송이|병|컵|시간|분|초|조각|개씩)$/;
+const TRAILING_UNIT = /\s*(?:[ckm]?m\s*(?:\^\s*\(?[23]\)?|[²³])|cm|mm|km|m|kg|mg|g|mL|ml|L|ℓ|°C|℃|°|원|개|명|권|대|봉지|상자|자루|장|살|마리|도|배|쪽|번|회|일|주|년|점|층|가지|송이|병|컵|시간|분|초|조각|개씩)$/;
 const stripOuterParen = (s) => (/^\([^()]+\)$/.test(s) ? s.slice(1, -1).trim() : s);
 
 // 채점 화면의 문제 목록 → 모델에 보낼 설명 (정답 없이 번호·칸 모양만)
@@ -140,7 +140,14 @@ export function metaOf(items) {
 }
 
 // 모델이 읽은 값을 칸 모양에 맞추기
-export function fitCell(kind, v) {
+// keepUnit: 수식 칸(모양 힌트 끔)에서는 아이가 쓴 단위를 값 뒤에 그대로 붙여 둠 (2.21.0부터 단위까지 맞아야 정답)
+export function fitCell(kind, v, keepUnit = false) {
+  const r = fitCell0(kind, v);
+  if (!keepUnit || !r || kind === 'coord' || kind === 'text') return r;
+  const um = stripOuterParen(normMath(v)).match(TRAILING_UNIT);
+  return um ? `${r.trim()} ${um[0].trim()}` : r;
+}
+function fitCell0(kind, v) {
   let s = normMath(v);
   if (!s) return '';
   if (kind !== 'coord' && kind !== 'text') s = stripOuterParen(s).replace(TRAILING_UNIT, '').trim();
@@ -205,7 +212,7 @@ export async function readPhoto(file, items, info = {}) {
   for (const m of meta) {
     const x = byKey[m.key];
     const rawCells = (x && x.cells) || [];
-    const vals = m.map.map((cm, n) => fitCell(cm.k, rawCells[n] || ''));
+    const vals = m.map.map((cm, n) => fitCell(cm.k, rawCells[n] || '', !!info.keepUnit));
     const hasRaw = rawCells.some((v) => String(v || '').trim());
     const hasAny = vals.some(Boolean);
     if (x && x.sure && vals.every(Boolean)) {
@@ -243,7 +250,7 @@ export async function verifyPhoto(img, items, info = {}) {
   for (const m of meta) {
     const x = byKey[m.key];
     if (!x) continue;
-    const vals = m.map.map((cm, n) => fitCell(cm.k, (x.cells || [])[n] || ''));
+    const vals = m.map.map((cm, n) => fitCell(cm.k, (x.cells || [])[n] || '', !!info.keepUnit));
     if (!x.sure || !vals.every(Boolean)) {
       unsure.push(m.key);
       continue;
