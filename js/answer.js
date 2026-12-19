@@ -260,6 +260,34 @@ function judgeCanon(a, b) {
   if (/[가-힣]/.test(a)) { const na2 = a.match(/\d+(?:\.\d+)?/g), nb2 = b.match(/\d+(?:\.\d+)?/g); if (na2 && nb2 && na2.join(',') === nb2.join(',')) return 'chk'; }
   return 'bad';
 }
+
+// 단위 확인: 답지에 단위가 있으면 아이 답에도 같은 단위가 있어야 정답 (없거나 다르면 틀림)
+// 같은 단위의 다른 모양은 같게 봄: ㎠ = cm² = cm2 = cm^2 = 제곱센티미터, ° = 도, ℓ = L = l
+const U_ALIAS = [
+  ['cm3', /^(?:세제곱센티미터|㎤|cm\s*(?:\^\s*3|³|₃|3))$/i], ['m3', /^(?:세제곱미터|㎥|m\s*(?:\^\s*3|³|₃|3))$/i],
+  ['km2', /^(?:제곱킬로미터|km\s*(?:\^\s*2|²|₂|2))$/i], ['cm2', /^(?:제곱센티미터|㎠|cm\s*(?:\^\s*2|²|₂|2))$/i], ['mm2', /^(?:제곱밀리미터|mm\s*(?:\^\s*2|²|₂|2))$/i], ['m2', /^(?:제곱미터|㎡|m\s*(?:\^\s*2|²|₂|2))$/i],
+  ['km', /^(?:킬로미터|㎞|km)$/i], ['cm', /^(?:센티미터|㎝|cm)$/i], ['mm', /^(?:밀리미터|㎜|mm)$/i], ['m', /^(?:미터|m)$/i],
+  ['kg', /^(?:킬로그램|㎏|kg)$/i], ['mg', /^(?:밀리그램|㎎|mg)$/i], ['g', /^(?:그램|g)$/i], ['ml', /^(?:밀리리터|㎖|ml)$/i], ['l', /^(?:리터|ℓ|l)$/i],
+  ['°c', /^(?:°c|℃)$/i], ['°', /^(?:°|도)$/],
+];
+const U_RE = new RegExp('(?<=[\\dπ)²³])\\s*(세제곱센티미터|세제곱미터|제곱킬로미터|제곱센티미터|제곱밀리미터|제곱미터|[ckm]?m\\s*(?:\\^\\s*[23]|[²³₂₃]|[23](?![\\d.]))|°C|℃|' + UNITS.replace(/\\\^/g, '^') + ')(?![가-힣A-Za-z])(?!\\s*[-+=<>≤≥/^*])', 'gi');
+function unitOf(u) { const t = u.replace(/\s+/g, ''); for (const [k, re] of U_ALIAS) if (re.test(t)) return k; return t.toLowerCase(); }
+export function unitSig(s) {
+  const t = stripHead(s).replace(/[−–—]/g, '-');
+  const out = []; let m; U_RE.lastIndex = 0;
+  while ((m = U_RE.exec(t))) { if (m[1] === '대' && /^\s*\d/.test(t.slice(U_RE.lastIndex))) continue; out.push(unitOf(m[1])); }
+  return out;
+}
+// 답지 단위가 아이 답에 다 있는지 (순서 무관)
+function unitsOk(ans, input) {
+  if (!unitSig(ans).length) return true;
+  // 칸(쉼표·' / ')마다 단위 묶음을 비교. 칸 수가 다르면 전체 단위 종류만 비교
+  const toks = (s) => splitTop(stripHead(s)).map((x) => [...new Set(unitSig(x))].sort().join('+'));
+  const a = toks(ans), b = toks(input);
+  if (a.length === b.length) return [...a].sort().join('|') === [...b].sort().join('|');
+  const set = (s) => [...new Set(unitSig(s))].sort().join('+');
+  return set(ans) === set(input);
+}
 // 한 칸 비교: 'ok' | 'chk'(값은 같고 모양이 다름 → 부모 확인) | 'bad' | ''(빈칸)
 // 아이 입력은 띄어쓰기 해석을 몇 가지로 바꿔 보고 가장 좋은 결과를 씀
 export function judgeOne(ans, input) {
@@ -269,6 +297,8 @@ export function judgeOne(ans, input) {
   const tries = [canon(raw), canon(raw, false), canon(raw.replace(/(\d)\s*\/\s*(\d)/g, '$1/$2'))];
   if (/\^/.test(a) && /[a-zA-Zπ)]\d/.test(raw)) tries.push(canon(raw.replace(/([a-zA-Zπ)])(\d+)/g, '$1^$2'))); // 손글씨 x2 → x²
   const rs = tries.map((b) => judgeCanon(a, b));
+  // 값이 맞아도 답지의 단위를 안 썼거나 다르게 쓰면 틀림
+  if ((rs.includes('ok') || rs.includes('chk')) && !unitsOk(ans, raw)) return 'bad';
   if (rs.includes('ok')) return 'ok';
   if (rs.includes('chk')) return 'chk';
   // 대분수를 붙여 쓴 실수(11/4 → 1 1/4)는 틀림으로 세지 않고 다시 쓰게 함
