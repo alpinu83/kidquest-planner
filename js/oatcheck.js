@@ -221,9 +221,23 @@ export function summary(sheet, q = {}, rng = null) {
 const base = (kidId, date, taskId) => `kids/${kidId}/oat/checks/${date}/${taskId}`;
 const head = (t, sheet) => ({ title: t.title || '', book: (sheet && sheet.book) || '', part: (sheet && sheet.part) || '' });
 
+// 채점 진행률 (숙제 목록·아빠 화면에 보여 줌): 전체 문제 · 푼 문제 · 맞음 · 틀림 · 아빠 확인
+export function cntOf(s) {
+  return { total: s.ok + s.bad + s.lock + s.chk + s.hold + s.todo, ok: s.ok, bad: s.bad, lock: s.lock, chk: s.chk, hold: s.hold, todo: s.todo };
+}
+// 기록 하나의 진행률: 정답표가 있으면 지금 정답표로 다시 셈, 없으면 저장된 cnt, 그것도 없으면 푼 문제만
+export function progressOf(c, sheet = null) {
+  if (!c) return null;
+  if (sheet) return cntOf(summary(sheet, c.q || {}, c.rng || null));
+  if (c.cnt && c.cnt.total) return c.cnt;
+  const qs = Object.values(c.q || {}).filter((v) => v && v.n);
+  const n = (st) => qs.filter((v) => v.st === st).length;
+  return { total: 0, ok: n('ok'), bad: n('bad'), lock: n('lock'), chk: n('chk'), hold: 0, todo: 0 };
+}
+
 export function saveRound(kidId, date, t, sheet, q, rng = null) {
   const old = checkOf({ ...(S().kids || {})[kidId] }, date, t.id) || {};
-  db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null });
+  db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null, cnt: cntOf(summary(sheet, q, rng)) });
 }
 
 // 통과: 처음 틀린 문제는 주말 오답노트에 자동 등록 (쪽 사진이 있으면 아이가 사진에서 네모로 감싸 그림을 붙임 → oat.js addItem)
@@ -235,7 +249,7 @@ export function passCheck(kidId, date, t, sheet, q, rng = null) {
   const ups = {
     [base(kidId, date, t.id)]: {
       ...(checkOf(kid, date, t.id) || {}), ...head(t, sheet), at: (checkOf(kid, date, t.id) || {}).at || Date.now(), upd: Date.now(),
-      status: 'pass', passAt: Date.now(), q, rng: rng || null, wrong, cnt: { ok: s.ok, chk: s.chk, lock: s.lock, hold: s.hold, todo: s.todo }, viaPhoto: hasPhoto
+      status: 'pass', passAt: Date.now(), q, rng: rng || null, wrong, cnt: cntOf(s), viaPhoto: hasPhoto
     }
   };
   {
