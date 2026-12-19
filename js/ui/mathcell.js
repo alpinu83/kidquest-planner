@@ -123,7 +123,8 @@ export function mathAct(el, act) {
 
 // 단계별 버튼 (아이가 고른 단계로 늘 같은 버튼: 문제마다 바뀌지 않아서 답 모양이 드러나지 않음)
 const K = (t, act, tip = '', wide = false) => ({ t, act, tip, wide });
-const DIGITS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0'].map((d) => K(d, ['type', d]));
+// 한 줄로 보이므로 1 2 3 … 9 0 순서 (계산기 7 8 9 순서는 한 줄이면 어색함)
+const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => K(d, ['type', d]));
 const L1 = [K('.', ['type', '.']), K('분수', ['ins', '\\frac{#?}{#?}'], '분수 □/□', true), K('대분수', ['ins', '#?\\frac{#?}{#?}'], '대분수 □ □/□', true), K('<', ['type', '<']), K('=', ['type', '=']), K('>', ['type', '>'])];
 const L2 = [K('+', ['type', '+']), K('−', ['type', '-']), K('(', ['type', '(']), K(')', ['type', ')']), K(',', ['type', ',']), K(':', ['type', ':']), K('π', ['ins', '\\pi']), K('°', ['ins', '^{\\circ}'])];
 const L3 = [K('√', ['ins', '\\sqrt{#?}']), K('xⁿ', ['cmd', 'moveToSuperscript'], '제곱 (위 작은 칸)'), K('x²', ['ins', '^{2}']), K('x', ['type', 'x']), K('y', ['type', 'y']), K('a', ['type', 'a']), K('b', ['type', 'b']), K('±', ['ins', '\\pm']), K('≤', ['ins', '\\le']), K('≥', ['ins', '\\ge']), K('≠', ['ins', '\\ne']), K('∠', ['ins', '\\angle'])];
