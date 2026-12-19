@@ -386,6 +386,7 @@ function aiPrompt(meta) {
     '8. 표기: 분수는 분자/분모 (3/4), 대분수는 "2 1/4", 거듭제곱은 x^2·3^2, 제곱근은 √3·√(x+1), 괄호는 ( ), π, 원문자는 ①②, 기호는 ㄱㄴ㉠, 부등호는 < > = ≤ ≥, 음수는 -. 단위(cm, cm², °, 개 등)는 아이가 쓴 그대로 붙여 적고, 아이가 단위를 안 썼으면 붙이지 마세요.',
     '9. 각 문제의 cells는 목록에 적힌 칸 수와 같은 개수로, 칸 순서대로 채우세요.',
     '10. 사진에 없는 쪽의 문제는 cells를 빈 문자열로, sure=false.',
+    '11. 중요 — 문제마다 found를 적으세요: 그 문제 번호가 사진에 인쇄되어 보이면 true, 안 보이면 false. found=false면 cells는 빈 문자열, sure=false. 목록의 번호가 사진에 없을 때 사진에 있는 다른 번호 문제의 답을 대신 옮겨 넣지 마세요.',
     '문제 목록:',
     lines
   ].join('\n');
@@ -507,10 +508,11 @@ async function aiCall(prompt, schema, img, env, opt = {}) {
 }
 
 async function aiRead(meta, img, env) {
-  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'cells', 'sure'] } } }, required: ['items'] };
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, found: { type: 'BOOLEAN' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'found', 'cells', 'sure'] } } }, required: ['items'] };
   const r = await aiCall(aiPrompt(meta), schema, img, env);
   if (!r.ok) return r;
-  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
+  // 사진에 그 문제 번호가 없으면(found=false) 읽은 값을 버림: 다른 문제의 답이 엉뚱한 번호로 채점되지 않게 (12/19 기본유형 147쪽 사진이 18·19번으로 채점된 일)
+  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => (x.found === false ? { key: x.key, cells: (x.cells || []).map(() => ''), sure: false, nf: true } : { key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
   return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
 }
 
