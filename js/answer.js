@@ -230,7 +230,10 @@ function terms1(s) {
   out.push(cur);
   return out.map((t) => normTerm(/^[+-]/.test(t) ? t : '+' + t)).sort().join('');
 }
+// π 앞 분수 계수는 모양만 다른 같은 값: (27/2)π ↔ 27/2π ↔ 27π/2 (책 답지는 분수 아래위로 쓰고 π를 옆에 씀)
+const piFrac = (s) => s.replace(/\((\d+)\/(\d+)\)π/g, '$1/$2π').replace(/(\d+)π\/(\d+)(?![\d/])/g, '$1/$2π');
 function judgeCanon(a, b) {
+  a = piFrac(a); b = piFrac(b);
   if (a === b) return 'ok';
   { const ta = terms(a), tb = terms(b); if (ta && tb && ta === tb) return 'ok'; }
   // 단위 때문에 씌운 바깥 괄호는 빼고 비교: (58π+88) cm² ↔ (88+58π) ↔ 88+58π (항 순서만 다르면 맞음). 좌표처럼 쉼표 있는 답은 제외
