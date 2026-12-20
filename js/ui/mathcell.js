@@ -112,6 +112,8 @@ export function mathAct(el, act) {
     try { if (el.position >= el.lastOffset) { el.executeCommand('moveToMathfieldStart'); el.executeCommand('moveToNextPlaceholder'); } } catch (_) {}
   }
   try {
+    // 한글 글자(\text{초과}) 안에 커서가 있으면 수식으로 바꾼 뒤 넣음 (안 그러면 단위·기호가 \operatorname{kg} 같은 글자 그대로 들어갔음)
+    if ((kind === 'unit' || kind === 'ins') && el.mode === 'text') { try { el.executeCommand(['switchMode', 'math']); } catch (_) {} }
     if (kind === 'unit') { for (let k = 0; k < 4; k++) el.executeCommand('moveAfterParent'); el.executeCommand(['insert', arg, { focus: true, feedback: false, format: 'latex', selectionMode: 'after' }]); }
     else if (kind === 'type') el.executeCommand(['typedText', arg, { focus: true, feedback: false, simulateKeystroke: true }]);
     else if (kind === 'ins') el.executeCommand(['insert', arg, { focus: true, feedback: false, format: 'latex', selectionMode: arg.includes('#?') ? 'placeholder' : 'after' }]);
