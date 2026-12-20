@@ -253,7 +253,7 @@ export function tasksFor(kid, date, planned = false) {
       if ((h.from && date < h.from) || (h.until && date > h.until)) continue;
       const id = `habit_${h.id}`;
       if (out[id]) continue;
-      const t = { id, title: h.title, subject: h.subject || '생활', note: h.note || '', talents: h.talents ?? REWARDS.habit, source: 'habit', order: h.order ?? 9, done: false, virtual: true, noTimer: !!h.noTimer, record: h.record || null };
+      const t = { id, title: h.title, subject: h.subject || '생활', note: h.note || '', talents: h.talents ?? REWARDS.habit, source: 'habit', order: h.order ?? 9, done: false, virtual: true, noTimer: !!h.noTimer, record: h.record || null, ...(h.bonus ? { bonus: h.bonus } : {}) };
       // 주 1회 과제: 같은 주(월~일)의 지정 요일 중 하루만 하면 완료
       if (h.weekly && days) {
         const monday = addDays(date, -((dow + 6) % 7));
@@ -272,20 +272,31 @@ export function tasksFor(kid, date, planned = false) {
     .sort((a, b) => (a.done - b.done) || ((a.order ?? 5) - (b.order ?? 5)) || String(a.title).localeCompare(String(b.title)));
 }
 
+// 기록형 할 일 보너스: bonus = { ar: 3.5, maxWrong: 2, talents: 4 } → AR 지수가 ar 이상이고 틀린 문제가 maxWrong 개 이하면 bonus.talents (아이가 적은 기록을 믿음)
+export function bonusOk(b, r) {
+  if (!b || !r) return false;
+  const ar = Number(r.ar), c = Number(r.correct), n = Number(r.total);
+  if (b.ar != null && !(Number.isFinite(ar) && ar >= Number(b.ar))) return false;
+  if (b.maxWrong != null && !(Number.isFinite(c) && Number.isFinite(n) && n - c <= Number(b.maxWrong))) return false;
+  return true;
+}
+const baseReward = (task) => (task.talents === undefined || task.talents === null || task.talents === '' ? REWARDS.homework : Math.max(0, Number(task.talents) || 0));
+export const recReward = (task, rec) => (task.bonus && bonusOk(task.bonus, rec) ? Math.max(0, Number(task.bonus.talents) || 0) : baseReward(task));
+
 export function toggleTask(kidId, date, task, extra = null) {
   if (task.record && !task.done && !(extra && extra.rec)) return { done: false, needRecord: true };
   if (task.lockedDone) return { done: true, blocked: true, msg: task.dueDate ? '이번 마감 기간에 이미 완료했어요!' : '이번 주에 이미 완료했어요!' };
   const kid = getKid(kidId);
   const path = `kids/${kidId}/tasks/${date}/${task.id}`;
   const ledgerId = `task_${date.replace(/-/g, '')}_${task.id}`;
-  const reward = task.talents === undefined || task.talents === null || task.talents === '' ? REWARDS.homework : Math.max(0, Number(task.talents) || 0);
+  const reward = extra && extra.rec ? recReward(task, extra.rec) : baseReward(task);
   if (!task.done) {
     const { virtual, ...rest } = task;
     const tm = timerOf(kid, date, task.id);
     const updates = {
       ...(tm && tm.startedAt ? stopUpdates(kidId, date, task.id, tm) : {}),
       [path]: { ...rest, done: true, doneAt: Date.now(), ...(tm ? { studySec: timerElapsed(tm) } : {}), ...(extra || {}) },
-      ...earn(kid, date, ledgerId, reward, `${task.subject ? '[' + task.subject + '] ' : ''}${task.title}${extra && extra.rec && extra.rec.book ? ` · 「${extra.rec.book}」${extra.rec.total ? ` ${extra.rec.correct}/${extra.rec.total}` : ''}` : ''}`)
+      ...earn(kid, date, ledgerId, reward, `${task.subject ? '[' + task.subject + '] ' : ''}${task.title}${extra && extra.rec && extra.rec.book ? ` · 「${extra.rec.book}」${extra.rec.ar ? ` AR ${extra.rec.ar}` : ''}${extra.rec.total ? ` ${extra.rec.correct}/${extra.rec.total}` : ''}${task.bonus && bonusOk(task.bonus, extra.rec) ? ' · 보너스' : ''}` : ''}`)
     };
     db.multi(updates);
     // 오늘 모두 완료 보너스
@@ -314,7 +325,14 @@ export function toggleTask(kidId, date, task, extra = null) {
 }
 
 export function saveRecord(kidId, date, taskId, rec) {
-  db.set(`kids/${kidId}/tasks/${date}/${taskId}/rec`, rec);
+  const ups = { [`kids/${kidId}/tasks/${date}/${taskId}/rec`]: rec };
+  // 보너스가 있는 할 일: 기록을 고치면 받은 달란트도 맞춰 고침
+  const kid = getKid(kidId) || {};
+  const t = ((kid.tasks || {})[date] || {})[taskId];
+  const lid = `task_${date.replace(/-/g, '')}_${taskId}`;
+  const led = (kid.ledger || {})[lid];
+  if (t && t.bonus && led && led.kind === 'earn') ups[`kids/${kidId}/ledger/${lid}/talents`] = recReward(t, rec);
+  db.multi(ups);
 }
 
 export function addTask(kidId, date, { title, subject = '숙제', talents = REWARDS.homework, note = '' }) {
