@@ -432,15 +432,28 @@ function aiLocatePrompt(meta) {
 }
 async function aiLocate(meta, img, env) {
   const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { no: { type: 'STRING' }, found: { type: 'BOOLEAN' }, box: { type: 'ARRAY', items: { type: 'INTEGER' } }, cut: { type: 'BOOLEAN' } }, required: ['no', 'found'] } } }, required: ['items'] };
-  const r = await aiCall(aiLocatePrompt(meta), schema, img, env, { budget: 60000 });
+  const r = await aiCall(aiLocatePrompt(meta), schema, img, env, { budget: 25000 });
   if (!r.ok) return r;
   const ok4 = (b) => Array.isArray(b) && b.length === 4 && b.every((v) => Number.isFinite(Number(v)));
-  const items = (r.out.items || []).filter((x) => x && x.no != null).map((x) => {
+  const norm = (n) => String(n || '').trim().replace(/번$/, '').replace(/^0+(?=\d)/, '').replace(/\s+/g, '');
+  const conv = (out) => (out.items || []).filter((x) => x && x.no != null).map((x) => {
     const b = ok4(x.box) ? x.box.map((v) => Math.max(0, Math.min(1000, Math.round(Number(v))))) : null;
     const good = !!x.found && !!b && b[2] > b[0] && b[3] > b[1];
     return { no: String(x.no).slice(0, 12), found: good, box: good ? b : null, cut: !!x.cut };
   });
-  return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
+  let items = conv(r.out);
+  // 못 찾은 번호만 상위 모델로 한 번 더 찾기 (Flash가 자주 놓침: 12/18 2개 중 0개, 12/20 2개 중 1개)
+  const want = (meta.nos || []).slice(0, 30).map(String);
+  const miss = want.filter((n) => !items.some((x) => x.found && norm(x.no) === norm(n)));
+  let tok = r.tok || 0, model = r.model, tried = r.tried || [], retry = 0;
+  if (miss.length && miss.length <= 12) {
+    const r2 = await aiCall(aiLocatePrompt({ ...meta, nos: miss }), schema, img, env, { budget: 30000, think: 'low', proModels: aiVerifyModels(env) });
+    if (r2.ok) {
+      retry = 1; tok += r2.tok || 0; model = model + '+' + r2.model; tried = tried.concat(r2.tried || []);
+      for (const x of conv(r2.out)) if (x.found && miss.some((n) => norm(n) === norm(x.no))) { items = items.filter((y) => norm(y.no) !== norm(x.no)); items.push(x); }
+    }
+  }
+  return { ok: true, model, via: r.via, items, tok, tried, sec: r.sec, retry };
 }
 
 async function aiUse(fam, add) {
@@ -548,7 +561,7 @@ async function aiRoute(req, env, path) {
   if (path === '/ai/locate') {
     const r = await aiLocate(meta, img, env);
     await aiUse(fam, r.ok ? { n: 1, locate: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
-    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/locateLast', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', error: r.error || '', nos: (meta.nos || []).slice(0, 30), found: (r.items || []).filter((x) => x.found).length }); } catch (_) {}
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/locateLast', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', error: r.error || '', nos: (meta.nos || []).slice(0, 30), found: (r.items || []).filter((x) => x.found).length, retry: r.retry || 0, foundNos: (r.items || []).filter((x) => x.found).map((x) => x.no).slice(0, 30) }); } catch (_) {}
     return json(r);
   }
   if (path === '/ai/verify') {
