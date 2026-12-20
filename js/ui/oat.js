@@ -261,7 +261,7 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
       const dn = [...doneNos, O.normNo(no)]; setDoneNos(dn);
       setOwn(false); setPv(null);
       const nx = auto && auto.list ? auto.list.find((a) => !dn.includes(O.normNo(a.no)) && !saved.some((it) => O.normNo(it.no) === O.normNo(a.no))) : null;
-      if (nx) goAuto(nx); else { setBox(null); setNo(''); setDraw(true); }
+      if (nx) goAuto(nx); else { setBox(null); setNo(''); setDraw(true); if (auto && auto.list && auto.list.length) toast('틀린 문제를 다 넣었어요! 맨 아래 [다 골랐어요]를 눌러요', 'Memo', 3600); }
     } catch (_) {
       toast('저장하지 못했어요. 인터넷 연결을 확인해 주세요', 'Thinking face');
     }
@@ -308,7 +308,8 @@ export function OatPicker({ kid, page, by, onClose, hint = null }) {
           <div class="row tiny" style="margin-top:4px;gap:4px"><span class="grow">${it.page}쪽 ${it.no}번${it.parent ? ' · 부모채점' : ''}</span>
             <button class="icon-btn sm" title="빼기" onClick=${() => O.deleteItem(kid.id, it)}><${Icon} name="x" size=${14} /></button></div>
         </div>`)}</div></div>`}
-      <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
+      <div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:wrap;align-items:center;position:sticky;bottom:-24px;background:#fff;padding:10px 0 14px;margin-bottom:-14px;border-top:1px solid var(--line);z-index:2">
+        ${live.status !== 'done' && saved.length > 0 ? html`<span class="small muted grow">틀린 문제를 다 넣었으면 눌러요 →</span>` : ''}
         ${live.status === 'done' ? html`<span class="badge good">다 고른 사진</span><button class="btn" onClick=${onClose}>닫기</button>`
           : saved.length ? html`<button class="btn primary" onClick=${() => finish(false)}><${Icon} name="check" size=${18} />다 골랐어요</button>`
             : html`<button class="btn" onClick=${() => finish(true)}>틀린 문제 없음</button>`}
