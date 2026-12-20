@@ -15,6 +15,14 @@ import { partsOf, judge, cellsOf, shapeHint, cellKind, koCell, alCell, cellFill 
 import { uid } from './util.js';
 
 export const MAX_TRIES = 5;
+// 채점 기회는 아빠가 아이마다 정함: 1·3·5(기본)·제한 없음(0) (하루알과 같은 규칙). 바꾼 값은 다음 숙제부터: 처음 채점할 때 그 숙제 기록(max)에 고정
+export const TRY_CHOICES = [1, 3, 5, 0];
+export const triesOf = (kid) => { const v = ((kid && kid.limits) || {}).gradeTries; if (v === undefined || v === null || v === '') return MAX_TRIES; const n = Number(v); return n === 0 ? 0 : Number.isInteger(n) && n >= 1 && n <= 10 ? n : MAX_TRIES; };
+export const setTries = (kidId, n) => db.set(`kids/${kidId}/limits/gradeTries`, n);
+export const maxOf = (kid, c) => (c && c.max !== undefined && c.max !== null ? Number(c.max) : triesOf(kid));
+// 쓴 기회 = 채점 횟수 - 사진 AI가 채운 답이라 안 센 횟수(fr)
+export const usedOf = (c) => Math.max(0, (Number(c && c.n) || 0) - (Number(c && c.fr) || 0));
+export const leftOf = (c, max) => (Number(max) === 0 ? '∞' : Math.max(0, Number(max) - usedOf(c)));
 const S = () => db.getState();
 
 export const ansOn = (kid) => !!kid && ((kid.limits || {}).oatAnswer !== false);
@@ -71,6 +79,8 @@ export async function sheetFor(t) {
         if (p.hold) return;
         const c = cellsOf(p.v) || { head: '', cells: [{ lab: '', sep: '', v: p.v }] };
         p.head = c.head;
+        // 이름표 없는 여러 값(3, 5 / -3, 3)은 칸 1개로 시작하고 아이가 '칸 더'로 늘림: 칸 수가 답 개수 힌트가 되지 않게 (하루알과 같은 규칙)
+        if (c.cells.length > 1 && c.cells.every((x) => !x.lab)) { const x = c.cells[0]; p.more = true; p.cells = [{ lab: '', sep: '', kind: cellKind(x.v), hint: '', ko: koCell(x.v), al: alCell(x.v) }]; return; }
         p.cells = c.cells.map((x) => ({ lab: x.lab, sep: x.sep, kind: cellKind(x.v), hint: shapeHint(x.v), ko: koCell(x.v), al: alCell(x.v) }));
       });
     });
@@ -151,7 +161,9 @@ export const inRange = (b, i, rng) => { const r = rng && rng[b.from]; return !r 
 export const allQs = (sheet, rng = null) => (sheet ? sheet.blocks.flatMap((b) => b.qs.map((q, i) => ({ ...q, block: b, idx: i })).filter((q) => inRange(b, q.idx, rng))) : []);
 
 // 한 번 채점 (순수 함수) → 새 q
-export function gradeRound(sheet, q0, inputs, rng = null) {
+// opt: { max: 이 숙제 기회 수(0=제한 없음), ord: {문제키: 'seq'|'all'} 사진에서 읽은 '순서대로'·'모두', ai: {문제키: true} 사진 AI가 채운 답을 고치지 않고 채점 }
+export function gradeRound(sheet, q0, inputs, rng = null, opt = {}) {
+  const mx = opt.max === undefined || opt.max === null ? MAX_TRIES : Number(opt.max);
   const q = { ...(q0 || {}) };
   for (const it of allQs(sheet, rng)) {
     if (it.hold) continue;
@@ -160,20 +172,27 @@ export function gradeRound(sheet, q0, inputs, rng = null) {
     const inp = (inputs[it.key] || []).map((v) => (Array.isArray(v) ? v.map((x) => String(x || '')) : String(v || '')));
     // 지난번에 틀린 답을 그대로 다시 채점하면 기회를 쓰지 않음
     if (cur.st === 'bad' && JSON.stringify(inp) === JSON.stringify(cur.i || [])) continue;
-    const j = judge(it.ans, inp);
+    const j = judge(it.ans, inp, { order: (opt.ord || {})[it.key] || '' });
     // 빈 칸·이번에 안 넣은 문제는 지난 기록 그대로 (지난 답을 지우지 않음)
     if (j.st === '' || j.st === 'hold' || j.st === 'fmt') continue;
     const n = (Number(cur.n) || 0) + 1;
     let st = j.st;
-    if (st === 'bad' && n >= MAX_TRIES) st = 'lock';
-    q[it.key] = { i: inp, n, st, r: j.res, w: !!cur.w || (n === 1 && st !== 'ok' && st !== 'chk') };
+    // 사진 AI가 채운 답이 틀리면 문제당 1번은 기회를 안 씀 (AI가 잘못 읽었을 수 있어서, 하루알과 같은 규칙)
+    const free = st === 'bad' && !!(opt.ai || {})[it.key] && !cur.af;
+    const fr = (Number(cur.fr) || 0) + (free ? 1 : 0);
+    const used = n - fr;
+    if (st === 'bad' && mx > 0 && used >= mx) st = 'lock';
+    const rec = { i: inp, n, st, r: j.res, w: !!cur.w || (!free && used === 1 && st !== 'ok' && st !== 'chk') };
+    if (fr) rec.fr = fr;
+    if (free || cur.af) rec.af = true;
+    q[it.key] = rec;
   }
   return q;
 }
 
 // 아빠가 책에 채점한 결과 넣기 (순수 함수): marks = { 문제키: 'ok' | 'bad' } → 새 q
 // 입력 채점과 똑같이: 틀리면 기회 1번 씀 · 5번(MAX_TRIES) 틀리면 아빠 확인 · 처음에 틀리면 오답노트 · 풀이 참조 문제도 넣을 수 있음
-export function dadRound(sheet, q0, marks, rng = null) {
+export function dadRound(sheet, q0, marks, rng = null, max = MAX_TRIES) {
   const q = { ...(q0 || {}) };
   for (const it of allQs(sheet, rng)) {
     const m = marks[it.key];
@@ -181,9 +200,10 @@ export function dadRound(sheet, q0, marks, rng = null) {
     const cur = q[it.key] || {};
     if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
     const n = (Number(cur.n) || 0) + 1;
+    const used = n - (Number(cur.fr) || 0);
     let st = m;
-    if (st === 'bad' && n >= MAX_TRIES) st = 'lock';
-    q[it.key] = { i: cur.i || [], n, st, r: [m], w: !!cur.w || (n === 1 && m === 'bad'), by: 'dad' };
+    if (st === 'bad' && Number(max) > 0 && used >= Number(max)) st = 'lock';
+    q[it.key] = { i: cur.i || [], n, st, r: [m], w: !!cur.w || (used === 1 && m === 'bad'), by: 'dad', ...(cur.fr ? { fr: cur.fr, af: true } : {}) };
   }
   return q;
 }
@@ -198,7 +218,7 @@ export function precheck(sheet, q0, inputs, rng = null, neutral = false) {
     const cur = (q0 || {})[it.key] || {};
     if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
     const inp = inputs[it.key] || [];
-    if (it.parts.some((p, i) => { if (!p.cells || !Array.isArray(inp[i])) return false; const st = p.cells.map((m, c) => fillOf(neutral, m.kind, inp[i][c])); return st.some(Boolean) && st.some((x) => x !== 'full'); })) { out.part.push(it); continue; }
+    if (it.parts.some((p, i) => { if (!p.cells || !Array.isArray(inp[i])) return false; const st = p.more ? inp[i].map((v) => fillOf(neutral, p.cells[0].kind, v)).filter(Boolean) : p.cells.map((m, c) => fillOf(neutral, m.kind, inp[i][c])); return st.some(Boolean) && st.some((x) => x !== 'full'); })) { out.part.push(it); continue; }
     if (judge(it.ans, inp).st === 'fmt') out.fmt.push(it);
   }
   return out;
@@ -235,10 +255,13 @@ export function progressOf(c, sheet = null) {
   return { total: 0, ok: n('ok'), bad: n('bad'), lock: n('lock'), chk: n('chk'), hold: 0, todo: 0 };
 }
 
-export function saveRound(kidId, date, t, sheet, q, rng = null) {
-  const old = checkOf({ ...(S().kids || {})[kidId] }, date, t.id) || {};
+// extra: { ord: 사진에서 읽은 순서 규칙 {문제키: 'seq'|'all'} }. 기회 수(max)는 처음 저장할 때 고정
+export function saveRound(kidId, date, t, sheet, q, rng = null, extra = {}) {
+  const kid = { id: kidId, ...((S().kids || {})[kidId] || {}) };
+  const old = checkOf(kid, date, t.id) || {};
   q = dropNoNote(q, old);
-  db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null, cnt: cntOf(summary(sheet, q, rng)) });
+  const ord = { ...(old.ord || {}), ...((extra && extra.ord) || {}) };
+  db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null, cnt: cntOf(summary(sheet, q, rng)), max: maxOf(kid, old), ...(Object.keys(ord).length ? { ord } : {}) });
 }
 
 // 통과: 처음 틀린 문제는 주말 오답노트에 자동 등록 (쪽 사진이 있으면 아이가 사진에서 네모로 감싸 그림을 붙임 → oat.js addItem)

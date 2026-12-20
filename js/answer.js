@@ -187,7 +187,8 @@ export function canon(x, spaceMixed = true) {
 function numVal(t) {
   const neg = /^-/.test(t) ? -1 : 1;
   t = t.replace(/^-/, '');
-  const m = /^(\d+(?:\.\d+)?)(?:\+(\d+)\/(\d+))?$/.exec(t);
+  // .5처럼 앞의 0을 뺀 소수도 값으로 읽음 → 0.5와 같으면 아빠 확인(chk), 맞음으로는 안 감 (하루알과 같은 규칙)
+  const m = /^(\d*\.\d+|\d+(?:\.\d+)?)(?:\+(\d+)\/(\d+))?$/.exec(t);
   if (m) return neg * (m[2] ? Number(m[1]) + Number(m[2]) / Number(m[3]) : Number(m[1]));
   const pw = /^(\d+)\^(\d+)$/.exec(t);
   if (pw && Number(pw[2]) <= 12) return neg * Math.pow(Number(pw[1]), Number(pw[2]));
@@ -235,7 +236,7 @@ function terms1(s) {
 }
 // π 앞 분수 계수는 모양만 다른 같은 값: (27/2)π ↔ 27/2π ↔ 27π/2 (책 답지는 분수 아래위로 쓰고 π를 옆에 씀)
 const piFrac = (s) => s.replace(/\((\d+)\/(\d+)\)π/g, '$1/$2π').replace(/(\d+)π\/(\d+)(?![\d/])/g, '$1/$2π');
-function judgeCanon(a, b) {
+function judgeCanon(a, b, order = '') {
   a = piFrac(a); b = piFrac(b);
   if (a === b) return 'ok';
   { const ta = terms(a), tb = terms(b); if (ta && tb && ta === tb) return 'ok'; }
@@ -247,7 +248,11 @@ function judgeCanon(a, b) {
   // ±3 ↔ 3, -3
   if (/^±/.test(a)) { const v = a.slice(1); const tb2 = b.split(',').map((x) => x.replace(/^\+/, '')).sort().join(','); if (tb2 === ['-' + v, v].sort().join(',')) return 'chk'; }
   const ta = a.split(','), tb = b.split(',');
-  if (ta.length === tb.length && [...ta].sort().join(',') === [...tb].sort().join(',')) return 'ok';
+  // 여러 값 답의 순서: 문제에 '순서대로'(seq)면 답지 순서 그대로, '모두'(all)면 순서 무관, 알 수 없으면 순서만 다를 때 아빠 확인. x=3처럼 이름표 붙은 값은 늘 순서 무관 (하루알과 같은 규칙)
+  if (ta.length === tb.length && [...ta].sort().join(',') === [...tb].sort().join(',')) {
+    if (ta.join(',') === tb.join(',') || order === 'all' || ta.every((t) => /[=:]/.test(t))) return 'ok';
+    return order === 'seq' ? 'bad' : 'chk';
+  }
   if (a.replace(/,/g, '') === b.replace(/,/g, '')) return 'ok';
   const na = ta.map(numVal), nb = tb.map(numVal);
   if (sameNums(na, nb)) return 'chk';
@@ -293,13 +298,13 @@ function unitsOk(ans, input) {
 }
 // 한 칸 비교: 'ok' | 'chk'(값은 같고 모양이 다름 → 부모 확인) | 'bad' | ''(빈칸)
 // 아이 입력은 띄어쓰기 해석을 몇 가지로 바꿔 보고 가장 좋은 결과를 씀
-export function judgeOne(ans, input) {
+export function judgeOne(ans, input, order = '') {
   const raw = String(input ?? '');
   if (!canon(raw)) return '';
   const a = canon(ans);
   const tries = [canon(raw), canon(raw, false), canon(raw.replace(/(\d)\s*\/\s*(\d)/g, '$1/$2'))];
   if (/\^/.test(a) && /[a-zA-Zπ)]\d/.test(raw)) tries.push(canon(raw.replace(/([a-zA-Zπ)])(\d+)/g, '$1^$2'))); // 손글씨 x2 → x²
-  const rs = tries.map((b) => judgeCanon(a, b));
+  const rs = tries.map((b) => judgeCanon(a, b, order));
   // 값이 맞아도 답지의 단위를 안 썼거나 다르게 쓰면 틀림
   if ((rs.includes('ok') || rs.includes('chk')) && !unitsOk(ans, raw)) return 'bad';
   if (rs.includes('ok')) return 'ok';
@@ -318,10 +323,11 @@ export function partsOf(ans) {
   return splitParts(ans).map((p) => ({ ...p, hold: holdWhy(p.v) }));
 }
 // 한 문제 채점: inputs = 칸별 입력 배열. 부모 확인 칸은 건너뜀
-export function judge(ans, inputs = []) {
+export function judge(ans, inputs = [], opts = {}) {
   const ps = partsOf(ans);
+  const order = opts && (opts.order === 'seq' || opts.order === 'all') ? opts.order : '';
   const flat = (x, p) => (Array.isArray(x) ? joinCells(p.v, x) : String(x || ''));
-  const res = ps.map((p, i) => (p.hold ? 'hold' : judgeOne(p.v, flat(inputs[i], p))));
+  const res = ps.map((p, i) => (p.hold ? 'hold' : judgeOne(p.v, flat(inputs[i], p), order)));
   const graded = res.filter((r) => r !== 'hold');
   if (!graded.length) return { st: 'hold', res };
   if (graded.every((r) => r === '')) return { st: '', res };

@@ -17,6 +17,11 @@ function post(path, meta, img = '', ms = 15000) {
     .finally(() => clearTimeout(tm));
 }
 
+// 판독 고친 기록 (글자만, 사진 없음): families/{fam}/aiFix/{날짜}/{id} → 판독 서버가 매일 새벽 하루치를 모아 아이별 '글씨 주의'를 만들어 다음 사진 읽기에 씀
+export function logFix(kidId, rec) {
+  try { const d = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); db.set(`aiFix/${d}/${kidId}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, { kid: kidId, at: Date.now(), ...rec }); } catch (_) {}
+}
+
 // 사진 읽기를 쓸 수 있는지 (10분 기억)
 export async function aiStatus(force = false) {
   if (!force && cache && Date.now() - cache.at < 600000) return cache;
@@ -26,7 +31,42 @@ export async function aiStatus(force = false) {
 }
 
 // 사진 줄이기 + 연필 대비 보정: 긴 변 2200px JPEG → base64 (흐린 연필·작은 지수·루트·괄호까지 선명하게)
-export function shrink(file, max = 2200, q = 0.86) {
+export // box [ymin,xmin,ymax,xmax](0~1000) → 4% 여백을 둔 픽셀 상자. 쪽 절반보다 크면 확대 의미가 없어 안 자름
+function zoomPlan(box, W, H, pad = 0.04) {
+  if (!Array.isArray(box) || box.length !== 4 || !(W > 0) || !(H > 0)) return null;
+  let [y0, x0, y1, x1] = box.map((v) => Number(v) / 1000);
+  if (![y0, x0, y1, x1].every(Number.isFinite) || y1 <= y0 || x1 <= x0) return null;
+  y0 = Math.max(0, y0 - pad); x0 = Math.max(0, x0 - pad); y1 = Math.min(1, y1 + pad); x1 = Math.min(1, x1 + pad);
+  if ((y1 - y0) * (x1 - x0) > 0.5) return null;
+  const x = Math.floor(x0 * W), y = Math.floor(y0 * H);
+  return { x, y, w: Math.max(1, Math.min(W - x, Math.ceil((x1 - x0) * W))), h: Math.max(1, Math.min(H - y, Math.ceil((y1 - y0) * H))) };
+}
+// 사진(base64)에서 문제별 답 부분을 잘라 크게(긴 변 최대 900px) → [{ key, b64 }] 최대 8개. 실패하면 빈 배열 (전체 사진으로만 다시 읽음)
+function zoomCrops(b64, boxes, keys) {
+  const want = (keys || []).filter((k) => Array.isArray((boxes || {})[k])).slice(0, 8);
+  if (!want.length) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const out = [];
+        for (const k of want) {
+          const p = zoomPlan(boxes[k], im.naturalWidth, im.naturalHeight);
+          if (!p) continue;
+          const sc = Math.min(3, 900 / Math.max(p.w, p.h));
+          const c = document.createElement('canvas'); c.width = Math.round(p.w * sc); c.height = Math.round(p.h * sc);
+          c.getContext('2d').drawImage(im, p.x, p.y, p.w, p.h, 0, 0, c.width, c.height);
+          out.push({ key: k, b64: c.toDataURL('image/jpeg', 0.9).split(',')[1] || '' });
+        }
+        resolve(out.filter((z) => z.b64.length > 500));
+      } catch (_) { resolve([]); }
+    };
+    im.onerror = () => resolve([]);
+    im.src = 'data:image/jpeg;base64,' + b64;
+  });
+}
+
+function shrink(file, max = 2200, q = 0.86) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -133,9 +173,10 @@ export function metaOf(items) {
     const cells = [];
     it.parts.forEach((p, i) => {
       if (p.hold || !p.cells) return;
-      p.cells.forEach((m, c) => cells.push({ i, c, d: [it.parts.length > 1 ? p.lab : '', m.lab ? m.lab + (m.sep || '').trim() : ''].filter(Boolean).join(' '), k: KD[m.kind] || 'text' }));
+      // '칸 더' 문제(이름표 없는 여러 값): 칸 1개로 보내고 아이가 쓴 값을 쉼표로 이어 받음 → 앱에서 칸마다 나눔
+      p.cells.forEach((m, c) => cells.push({ i, c, d: [it.parts.length > 1 ? p.lab : '', m.lab ? m.lab + (m.sep || '').trim() : '', p.more ? '(값이 여러 개면 쓴 순서대로 쉼표로 이어서)' : ''].filter(Boolean).join(' '), k: KD[m.kind] || 'text', more: !!p.more }));
     });
-    return { key: it.key, label: `${it.block.label} ${it.no}번${it.sub ? ' ' + it.sub : ''}`, cells, map: cells.map(({ i, c, k }) => ({ i, c, k })) };
+    return { key: it.key, label: `${it.block.label} ${it.no}번${it.sub ? ' ' + it.sub : ''}`, cells, map: cells.map(({ i, c, k, more }) => ({ i, c, k, more })) };
   }).filter((x) => x.cells.length);
 }
 
@@ -169,9 +210,14 @@ function fitCell0(kind, v) {
   return s;
 }
 
+// 괄호 밖 쉼표로 나누기 ((1,2), (3,4) → 두 값)
+function splitTop(s) { const out = []; let d = 0, cur = ''; for (const ch of String(s || '')) { if ('([{'.includes(ch)) d++; if (')]}'.includes(ch)) d = Math.max(0, d - 1); if ((ch === ',' || ch === '，') && !d) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map((x) => x.trim()).filter(Boolean); }
+// 칸 하나 값 맞추기: '칸 더' 칸이면 값 목록(배열)
+const fitAt = (cm, v, keep) => (cm.more ? splitTop(v).slice(0, 12).map((x) => fitCell(cm.k, x, keep)).filter(Boolean) : fitCell(cm.k, v, keep));
+const hasV = (v) => (Array.isArray(v) ? v.length > 0 : !!v);
 function packParts(map, vals) {
   const parts = [];
-  map.forEach((cm, n) => { parts[cm.i] = parts[cm.i] || []; parts[cm.i][cm.c] = vals[n]; });
+  map.forEach((cm, n) => { if (cm.more) { parts[cm.i] = [...vals[n]]; return; } parts[cm.i] = parts[cm.i] || []; parts[cm.i][cm.c] = vals[n]; });
   return parts;
 }
 
@@ -203,27 +249,31 @@ export async function readPhoto(file, items, info = {}) {
   const slot = Math.floor(Date.now() / 1000) % 10;
   keepPhoto(img, slot);
   let r;
-  try { r = await post('read', { book: info.book || '', pages: info.pages || '', items: meta.map(({ key, label, cells }) => ({ key, label, cells: cells.map(({ d }) => ({ d })) })), slot }, img, 90000); }
+  try { r = await post('read', { book: info.book || '', pages: info.pages || '', kid: info.kid || '', items: meta.map(({ key, label, cells }) => ({ key, label, cells: cells.map(({ d }) => ({ d })) })), slot }, img, 90000); }
   catch (e) { return { error: e && e.name === 'AbortError' ? 'slow' : 'net' }; }
   if (cache) cache.used = (cache.used || 0) + 1;
   if (!r || !r.ok) return { error: (r && r.error) || 'fail' };
   const byKey = Object.fromEntries((r.items || []).map((x) => [x.key, x]));
-  const read = {}, guess = {}, miss = [];
+  const read = {}, guess = {}, miss = [], ord = {}, box = {}, ai = {};
   for (const m of meta) {
     const x = byKey[m.key];
+    // 문제 글의 '순서대로'(seq)·'모두'(all): 여러 값 답 채점에 씀 · box: 답 부분 위치 (2단계 확대 다시 읽기)
+    if (x && (x.order === 'seq' || x.order === 'all')) ord[m.key] = x.order;
+    if (x && Array.isArray(x.box) && x.box.length === 4) box[m.key] = x.box;
     const rawCells = (x && x.cells) || [];
-    const vals = m.map.map((cm, n) => fitCell(cm.k, rawCells[n] || '', !!info.keepUnit));
+    const vals = m.map.map((cm, n) => fitAt(cm, rawCells[n] || '', !!info.keepUnit));
     const hasRaw = rawCells.some((v) => String(v || '').trim());
-    const hasAny = vals.some(Boolean);
-    if (x && x.sure && vals.every(Boolean)) {
+    const hasAny = vals.some(hasV);
+    if (x && x.sure && vals.every(hasV)) {
       read[m.key] = packParts(m.map, vals);
+      ai[m.key] = rawCells.map((v) => String(v || '')).join(' | ');
     } else if (hasAny) {
       guess[m.key] = packParts(m.map, vals);
     } else if (hasRaw) {
       miss.push(m.key);
     }
   }
-  return { ok: true, read, guess, miss, model: r.model, img };
+  return { ok: true, read, guess, miss, ord, box, ai, model: r.model, img };
 }
 
 // 2단계: 블라인드 정밀 재판독 (정답을 전혀 보내지 않고 상위 모델이 사진 속 획만 객관적으로 재확인)
@@ -241,8 +291,10 @@ export async function verifyPhoto(img, items, info = {}) {
       cells: m.cells.map(({ d }) => ({ d }))
     };
   });
+  // 확대 다시 읽기: 1차가 알려 준 답 부분(box)을 잘라 같이 보냄 (작은 0·7, 20π·27π, 빗금을 쪽 전체 사진에선 자주 놓침 · 하루알과 같은 방식)
+  const zoom = info.boxes ? await zoomCrops(img, info.boxes, meta.map((m) => m.key)) : [];
   let r;
-  try { r = await post('verify', { book: info.book || '', pages: info.pages || '', items: payload }, img, 65000); }
+  try { r = await post('verify', { book: info.book || '', pages: info.pages || '', kid: info.kid || '', items: payload, zoom }, img, 65000); }
   catch (_) { return { ok: false }; }
   if (!r || !r.ok) return { ok: false };
   const fixed = {}, unsure = [];
@@ -250,8 +302,8 @@ export async function verifyPhoto(img, items, info = {}) {
   for (const m of meta) {
     const x = byKey[m.key];
     if (!x) continue;
-    const vals = m.map.map((cm, n) => fitCell(cm.k, (x.cells || [])[n] || '', !!info.keepUnit));
-    if (!x.sure || !vals.every(Boolean)) {
+    const vals = m.map.map((cm, n) => fitAt(cm, (x.cells || [])[n] || '', !!info.keepUnit));
+    if (!x.sure || !vals.every(hasV)) {
       unsure.push(m.key);
       continue;
     }
