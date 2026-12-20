@@ -136,7 +136,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
           <${Subj} s=${t.subject || '숙제'} />
           ${t.note && html`<span>${t.note}</span>`}
           ${t.source === 'workbook' && html`<span>자동 배정</span>`}
-          ${t.rec && t.rec.book && html`<button class="tm-rec" style="background:#EEF2FF;color:#3730A3" title="눌러서 기록 고치기" onClick=${() => setRecFor({ t, mode: 'edit' })}>📖 ${t.rec.book}${t.rec.total ? ` · ${t.rec.correct}/${t.rec.total} (${Math.round((t.rec.correct / t.rec.total) * 100)}%)` : ''}</button>`}
+          ${t.rec && t.rec.book && html`<button class="tm-rec" style="background:#EEF2FF;color:#3730A3" title="눌러서 기록 고치기" onClick=${() => setRecFor({ t, mode: 'edit' })}>📖 ${t.rec.book}${t.rec.ar ? ` · AR ${t.rec.ar}` : ''}${t.rec.total ? ` · ${t.rec.correct}/${t.rec.total} (${Math.round((t.rec.correct / t.rec.total) * 100)}%)` : ''}</button>`}
           ${!t.done && t.record === 'book' && html`<span>✏️ 책 제목·점수 기록 후 완료</span>`}
           ${(() => { const c = OC.checkOf(kid, date, t.id); if (!c) return ''; const n = Object.values(c.q || {}).filter((v) => v && v.st === 'ok').length;
             if (c.status === 'open') { const p = OC.progressOf(c, sheets[t.id]); const tried = p.ok + p.bad + p.lock + p.chk; const bad = p.bad + p.lock; const dad = p.chk + p.hold; return html`<span class="tm-rec" style="background:#FFF7ED;color:#9A3412" title="숙제를 다 안 했어도 채점한 만큼 보여 줘요"><span>${p.total ? `총 ${p.total}문제, ` : ''}${tried}문제 채점, <b style="color:#15803D">맞음 ${p.ok}</b>, <b style="color:#BE123C">틀림 ${bad}</b>${dad ? `, 아빠 확인 ${dad}` : ''}</span></span>`; }
@@ -150,7 +150,7 @@ export function TaskList({ kid, date, editable = false, compact = false, allowKi
       </div>
       ${!editable && !t.done && date <= todayKey(0) && sheets[t.id] && (() => { const c = OC.checkOf(kid, date, t.id); if (c && c.status !== 'open') return ''; return html`<button class="tmr" style="background:#4F46E5;color:#fff;border-color:transparent" aria-label="채점" onClick=${() => submitAnswers(t)}><${Icon} name="pencil" size=${16} /><span>${c ? '채점 이어서' : '채점'}</span></button>`; })()}
       ${M.isStudyTask(t) && !t.done && date <= todayKey(0) && !editable && (() => { const running = run && run.date === date && run.id === t.id; const sec = M.timerElapsed(M.timerOf(kid, date, t.id)); return html`<button class=${'tmr' + (running ? ' on' : '')} aria-label=${running ? '타이머 정지' : '타이머 시작'} onClick=${() => timerTap(t)}>${running ? html`<i class="dot"></i><b class="num">${M.fmtDur(sec, true)}</b><span>정지</span>` : html`<${Icon} name="timer" size=${17} /><span>${sec > 0 ? '이어서' : '시작'}</span>`}</button>`; })()}
-      ${Number(t.talents) > 0 && html`<${Reward} n=${t.talents} />`}
+      ${Number(t.talents) > 0 && html`<${Reward} n=${t.done && t.rec && t.bonus ? M.recReward(t, t.rec) : t.talents} />`}
       ${editable && !t.done && html`<button class="icon-btn sm" title="내일로 미루기" onClick=${() => { M.postponeTask(kid.id, date, t); toast('내일로 옮겼어요', 'Spiral calendar'); }}><${Icon} name="arrow-right" size=${16} /></button>`}
       ${editable && html`<button class="icon-btn sm" title="삭제" onClick=${() => M.deleteTask(kid.id, date, t)}><${Icon} name="trash-2" size=${16} /></button>`}
     </div>`)}
@@ -421,12 +421,18 @@ function BookRecordModal({ task, mode, onClose, onSave }) {
   const [book, setBook] = useState(r0.book || '');
   const [correct, setCorrect] = useState(r0.correct != null ? String(r0.correct) : '');
   const [total, setTotal] = useState(r0.total != null ? String(r0.total) : '');
+  const [ar, setAr] = useState(r0.ar != null ? String(r0.ar) : '');
+  const bonus = task && task.bonus;
+  const arN = parseFloat(ar);
   const c = parseInt(correct, 10), n = parseInt(total, 10);
-  const valid = book.trim().length > 0 && Number.isFinite(c) && Number.isFinite(n) && n > 0 && c >= 0 && c <= n;
+  const valid = book.trim().length > 0 && Number.isFinite(c) && Number.isFinite(n) && n > 0 && c >= 0 && c <= n && (!bonus || !ar || (Number.isFinite(arN) && arN > 0 && arN < 20));
+  const rec = () => ({ book: book.trim(), correct: c, total: n, ...(bonus && Number.isFinite(arN) ? { ar: Math.round(arN * 10) / 10 } : {}), at: Date.now() });
+  const big = valid && bonus && M.bonusOk(bonus, rec());
   const pct = valid ? Math.round((c / n) * 100) : null;
   return html`<${Modal} title=${mode === 'edit' ? '영어책 기록 고치기' : '영어책 다 읽었어요!'} icon="Open book" onClose=${onClose}>
     <div class="stack">
       <div class="field"><label>읽은 책 제목</label><input class="input" placeholder="예: Magic Tree House #3" value=${book} onInput=${(e) => setBook(e.target.value)} /></div>
+      ${bonus && html`<div class="field"><label>AR 지수 (책 레벨)</label><input class="input" inputmode="decimal" placeholder="예: 3.5" value=${ar} onInput=${(e) => setAr(e.target.value.replace(/[^0-9.]/g, ''))} /><div class="tiny muted" style="margin-top:4px">AR ${bonus.ar} 이상 책이고 틀린 문제가 ${bonus.maxWrong}개 이하면 달란트 +${bonus.talents} (아니면 +${task.talents})</div></div>`}
       <div class="row" style="gap:10px;align-items:flex-end">
         <div class="field grow"><label>맞은 문제 수</label><input class="input" type="number" inputmode="numeric" min="0" value=${correct} onInput=${(e) => setCorrect(e.target.value.replace(/[^0-9]/g, ''))} /></div>
         <span class="bold" style="padding-bottom:12px">/</span>
@@ -434,7 +440,8 @@ function BookRecordModal({ task, mode, onClose, onSave }) {
       </div>
       ${correct && total && !valid && book.trim() && html`<div class="tiny" style="color:var(--bad)">맞은 문제 수가 전체보다 많을 수 없어요</div>`}
       ${pct != null && html`<div class="tip"><b>점수 ${pct}점</b>${pct >= 90 ? ' · 최고예요! 🎉' : pct >= 70 ? ' · 잘했어요!' : ' · 틀린 문제 다시 확인해 봐요'}</div>`}
-      <button class="btn primary lg" disabled=${!valid} onClick=${() => onSave({ book: book.trim(), correct: c, total: n, at: Date.now() })}>${mode === 'edit' ? '저장' : '기록하고 완료 체크'}</button>
+      ${bonus && valid && html`<div class="tip small" style=${big ? 'background:#F0FDF4' : ''}>${big ? html`<b>보너스! 달란트 +${bonus.talents}</b>` : html`달란트 +${task.talents}`}</div>`}
+      <button class="btn primary lg" disabled=${!valid} onClick=${() => onSave(rec())}>${mode === 'edit' ? '저장' : '기록하고 완료 체크'}</button>
     </div>
   <//>`;
 }
