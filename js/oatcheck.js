@@ -237,11 +237,16 @@ export function progressOf(c, sheet = null) {
 
 export function saveRound(kidId, date, t, sheet, q, rng = null) {
   const old = checkOf({ ...(S().kids || {})[kidId] }, date, t.id) || {};
+  q = dropNoNote(q, old);
   db.set(base(kidId, date, t.id), { ...old, ...head(t, sheet), at: old.at || Date.now(), upd: Date.now(), status: 'open', q, rng: rng || null, cnt: cntOf(summary(sheet, q, rng)) });
 }
 
 // 통과: 처음 틀린 문제는 주말 오답노트에 자동 등록 (쪽 사진이 있으면 아이가 사진에서 네모로 감싸 그림을 붙임 → oat.js addItem)
+// 아빠가 '오답노트에서 빼기'로 정한 문제(checks/…/noNote/{문제키}=true): 열려 있던 채점 창이 예전 기록(w)을 다시 써도 오답노트에 안 들어가게
+const dropNoNote = (q, old) => { const nn = (old && old.noNote) || {}; const out = { ...(q || {}) }; for (const k of Object.keys(nn)) if (nn[k] && out[k]) out[k] = { ...out[k], w: false }; return out; };
+
 export function passCheck(kidId, date, t, sheet, q, rng = null) {
+  q = dropNoNote(q, checkOf({ ...((S().kids || {})[kidId] || {}) }, date, t.id));
   const s = summary(sheet, q, rng);
   const kid = { id: kidId, ...((S().kids || {})[kidId] || {}) };
   const hasPhoto = O.pagesFor(kid, date, t.id).length > 0;

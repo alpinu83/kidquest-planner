@@ -265,7 +265,7 @@ export async function locatePhoto(img, nos, info = {}) {
   const b64 = String(img || '').replace(/^data:image\/\w+;base64,/, '');
   if (b64.length < 1000 || !nos || !nos.length) return { error: 'none' };
   let r;
-  try { r = await post('locate', { book: info.book || '', pages: info.pages || '', nos: nos.map(String) }, b64, 60000); }
+  try { r = await post('locate', { book: info.book || '', pages: info.pages || '', nos: nos.map(String) }, b64, 80000); }
   catch (e) { return { error: e && e.name === 'AbortError' ? 'slow' : 'net' }; }
   if (cache) cache.used = (cache.used || 0) + 1;
   if (!r || !r.ok) return { error: (r && r.error) || 'fail' };
