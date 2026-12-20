@@ -43,6 +43,10 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const [aiK, setAiK] = useState({}); // 문제키: read(확실) · guess(후보) · miss(잘 안 보임)
   const fileRef = useRef(null);
   const aiImgRef = useRef(new Map()); // 문제키 → 1차 판독에 쓴 사진 base64 (2단계 재검증용)
+  const aiValRef = useRef(new Map()); // 문제키 → { v: 사진 AI가 칸에 넣은 값, raw: AI가 읽은 글자 } (아이가 고쳤는지 보기: 판독 고친 기록 · AI 답 1번 기회 안 씀)
+  const boxRef = useRef({}); // 문제키 → 답 부분 위치 (2단계 확대 다시 읽기)
+  const ordRef = useRef({ ...(saved.ord || {}) }); // 문제키 → 'seq'(순서대로) · 'all'(모두): 사진의 문제 글에서 읽음
+  const MX = OC.maxOf(kid, saved); // 이 숙제 채점 기회 (0 = 제한 없음)
   const inpRef = useRef(inp); inpRef.current = inp;
   // 아빠가 책에 채점했어요: 문제마다 ○/✗ 눌러 넣기 (입력 채점과 똑같이 기회·오답노트 처리)
   const [dad, setDad] = useState(false);
@@ -61,6 +65,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const shown = (b) => b.qs.filter((_, i) => i >= rng[b.from][0] && i <= rng[b.from][1]);
 
   // 입력 저장: inp[문제키][칸 묶음 i] = [작은 칸 값…]. 대분수·분수·좌표 칸은 숫자 칸 여러 개(s)를 이어 붙여 저장
+  const flatV = (v) => (v || []).map((x) => (Array.isArray(x) ? x.filter((y) => String(y || '').trim()).join(', ') : String(x || ''))).filter(Boolean).join(' / ');
   const cellsVal = (key, i) => { const v = (inp[key] || [])[i]; return Array.isArray(v) ? v : v ? [v] : []; };
   const subVal = (key, i, c, kind, s) => (kind === 'text' ? cellsVal(key, i)[c] || '' : splitCell(kind, cellsVal(key, i)[c])[s] || '');
   function setSub(key, i, c, kind, s, v) {
@@ -181,7 +186,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       const todo = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b }))).filter((it) => !it.hold && !stOf(it).done && !(cur[it.key] || []).some(filled));
       if (!todo.length) break;
       let r;
-      try { r = await AI.readPhoto(list[k], todo, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', '), keepUnit: neutral }); } catch (_) { r = { error: 'fail' }; }
+      try { r = await AI.readPhoto(list[k], todo, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', '), keepUnit: neutral, kid: kid.id }); } catch (_) { r = { error: 'fail' }; }
       if (r.error) { err = r.error; break; }
       const got = Object.entries(r.read || {});
       const guesses = Object.entries(r.guess || {});
@@ -200,6 +205,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       if (r.img) {
         for (const [key] of got) aiImgRef.current.set(key, r.img);
       }
+      Object.assign(ordRef.current, r.ord || {});
+      Object.assign(boxRef.current, r.box || {});
+      for (const [key, v] of got) if (!(cur[key] || []).some(filled)) aiValRef.current.set(key, { v, raw: (r.ai || {})[key] || '' });
       nRead += got.length; guesses.forEach(([key]) => miss.add(key)); (r.miss || []).forEach((x) => miss.add(x));
     }
     setAiBusy('');
@@ -230,7 +238,11 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const pc = OC.precheck(sheet, q, use, rng, neutral);
     for (const it of [...pc.part, ...pc.fmt]) delete use[it.key];
     setBusy(true);
-    let nq = OC.gradeRound(sheet, q, use, rng);
+    // 사진 AI가 채운 답을 고치지 않고 채점하는 문제 (틀려도 문제당 1번은 기회 안 씀)
+    const sameV = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+    const aiUn = Object.fromEntries(Object.keys(use).filter((k) => aiValRef.current.has(k) && sameV(use[k], aiValRef.current.get(k).v)).map((k) => [k, true]));
+    const gOpt = { max: MX, ord: ordRef.current, ai: aiUn };
+    let nq = OC.gradeRound(sheet, q, use, rng, gOpt);
     // 2단계 블라인드 AI 정밀 재판독: 사진으로 읽은 문제 중 1차에서 틀리게 나온 항목만 정답 없이 상위 모델로 재판독
     const badPhoto = sheet.blocks.flatMap((b) => shown(b).map((it) => ({ ...it, block: b })))
       .filter((it) => nq[it.key] && nq[it.key].st === 'bad' && aiImgRef.current.has(it.key) && (use[it.key] || []).some(filled));
@@ -246,7 +258,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       }
       const patched = {};
       for (const [im, group] of byImg.entries()) {
-        const vr = await AI.verifyPhoto(im, group, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', '), keepUnit: neutral });
+        const vr = await AI.verifyPhoto(im, group, { book: sheet.book, pages: sheet.blocks.map((b) => b.label).join(', '), keepUnit: neutral, kid: kid.id, boxes: boxRef.current });
         if (vr.ok) {
           if (vr.fixed) Object.assign(patched, vr.fixed);
           if (vr.unsure && vr.unsure.length) unsureKeys.push(...vr.unsure);
@@ -258,7 +270,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       for (const [k, v] of Object.entries(patched)) if (!same(v, use[k])) unsureKeys.push(k);
       // 글씨가 모호해 판독 불가한 문제·다시 읽은 값이 다른 문제는 이번 채점에서 제외(기회 차감 안 함) → 아이가 직접 확인
       for (const k of unsureKeys) delete use[k];
-      if (unsureKeys.length) nq = OC.gradeRound(sheet, q, use, rng);
+      if (unsureKeys.length) nq = OC.gradeRound(sheet, q, use, rng, gOpt);
       if (unsureKeys.length) {
         setAiK((m) => { const n = { ...m }; for (const k of unsureKeys) n[k] = 'guess'; return n; });
       }
@@ -268,7 +280,14 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     setQ(nq);
     // 다시 적기로 연 문제 중 아직 비어 있는 것만 계속 열어 둠
     setReopen((r) => Object.fromEntries(Object.keys(r).filter((k) => !(use[k] || []).some(filled)).map((k) => [k, true])));
-    OC.saveRound(kid.id, date, task, sheet, nq, rng);
+    OC.saveRound(kid.id, date, task, sheet, nq, rng, { ord: ordRef.current });
+    // 판독 고친 기록: 사진 AI가 읽은 답을 아이가 고쳐서 채점한 것만 글자로 남김 (사진은 안 남김) → 판독 서버가 하루치를 모아 다음 날 이 아이 글씨 읽기에 씀
+    for (const k of Object.keys(use)) {
+      const a = aiValRef.current.get(k);
+      if (!a || !nq[k] || nq[k] === q[k] || !(use[k] || []).some(filled)) continue;
+      if (!sameV(use[k], a.v)) { const it = OC.allQs(sheet, rng).find((x) => x.key === k); AI.logFix(kid.id, { book: sheet.book || '', q: it ? OC.nm(it) : k, key: k, ai: a.raw || flatV(a.v), fin: flatV(use[k]), st: nq[k].st }); }
+      aiValRef.current.delete(k);
+    }
     const ns = OC.summary(sheet, nq, rng);
     const msg = [];
     if (pc.part.length) msg.push(`빈 칸이 남았어요: ${pc.part.map(OC.nm).join(', ')} (빈 칸을 채우고 다시 채점)`);
@@ -283,9 +302,9 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   function saveDad() {
     const mk = Object.fromEntries(Object.entries(marks).filter(([, v]) => v === 'ok' || v === 'bad'));
     if (!Object.keys(mk).length) return toast('아빠가 채점한 문제에 ○ 또는 ✗를 눌러 주세요', 'Thinking face');
-    const nq = OC.dadRound(sheet, q, mk, rng);
+    const nq = OC.dadRound(sheet, q, mk, rng, MX);
     setQ(nq); setMarks({});
-    OC.saveRound(kid.id, date, task, sheet, nq, rng);
+    OC.saveRound(kid.id, date, task, sheet, nq, rng, { ord: ordRef.current });
     const ns = OC.summary(sheet, nq, rng);
     if (ns.bad) { sfx('bad'); vibrate(30); toast(`틀린 문제 ${ns.bad}개! 책에서 다시 풀고 아빠께 다시 채점받아서 넣어요`, 'Thinking face', 3600); }
     else if (ns.pass) { sfx('good'); vibrate(15); toast('아빠 채점을 다 넣었어요. 숙제 완료를 눌러요', 'Party popper'); }
@@ -294,7 +313,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   // ○ 맞음 · ✗ 틀림 버튼 (한 번 더 누르면 취소)
   const dadBtns = (it) => { const m = marks[it.key]; const c = q[it.key] || {}; const set = (v) => { sfx('tap'); setMarks((o) => ({ ...o, [it.key]: m === v ? '' : v })); };
     return html`<div class="row" style="gap:6px;align-items:center;margin-left:auto">
-      ${c.st === 'bad' && html`<span class="tiny bold" style="color:#BE123C;white-space:nowrap">틀렸던 문제 · 기회 ${OC.MAX_TRIES - (Number(c.n) || 0)}</span>`}
+      ${c.st === 'bad' && html`<span class="tiny bold" style="color:#BE123C;white-space:nowrap">틀렸던 문제 · 기회 ${OC.leftOf(c, MX)}</span>`}
       <button class="btn sm" style=${'height:40px;min-width:72px;font-size:17px;' + (m === 'ok' ? 'background:#15803D;color:#fff;border-color:#15803D' : 'color:#15803D')} onClick=${() => set('ok')}>○ 맞음</button>
       <button class="btn sm" style=${'height:40px;min-width:72px;font-size:17px;' + (m === 'bad' ? 'background:#BE123C;color:#fff;border-color:#BE123C' : 'color:#BE123C')} onClick=${() => set('bad')}>✗ 틀림</button>
     </div>`; };
@@ -331,8 +350,12 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     if (m.kind === 'num') return box1(it, i, c, m, 0, done, m.hint, '94px');
     return box1(it, i, c, m, 0, done, m.hint);
   };
+  // '칸 더' 문제: 아이가 늘린 만큼(적은 값 수와 늘린 칸 수 중 큰 쪽) 같은 모양 칸을 보여 줌
+  const [more, setMore] = useState({});
+  const cellList = (it, i, p) => { if (!p.more) return p.cells; const n = Math.min(12, Math.max(1, cellsVal(it.key, i).length, more[it.key + '|' + i] || 1)); return Array.from({ length: n }, () => p.cells[0]); };
+  function addCell(it, i, p) { sfx('tap'); const n = cellList(it, i, p).length + 1; setMore((o) => ({ ...o, [it.key + '|' + i]: n })); setTimeout(() => { const el = fields().find((x) => x.dataset.k.startsWith(`${it.key}|${i}|${n - 1}|`)); if (el) pickField(el); }, 60); }
   const partInputs = (it, i, p, done) => html`<div class="stack" style="gap:2px;width:100%;min-width:0">${p.head ? html`<span class="tiny muted">${p.head}</span>` : ''}
-      <div class="row wrap" style="gap:6px;align-items:center">${p.cells.map((m, c) => html`<div key=${c} class="row" style=${`gap:3px;align-items:center;${neutral || m.kind === 'text' ? (p.cells.length > 1 ? 'flex:1 1 90px;min-width:80px;max-width:210px' : 'flex:1 1 156px') : 'flex:none'}`}>${m.lab ? html`<span class="tiny bold" style="white-space:nowrap">${m.lab}${m.sep === '=' ? ' =' : ''}</span>` : ''}${cellBox(it, i, c, m, done)}</div>`)}</div></div>`;
+      <div class="row wrap" style="gap:6px;align-items:center">${cellList(it, i, p).map((m, c, arr) => html`<div key=${c} class="row" style=${`gap:3px;align-items:center;${neutral || m.kind === 'text' ? (arr.length > 1 ? 'flex:1 1 90px;min-width:80px;max-width:210px' : 'flex:1 1 156px') : 'flex:none'}`}>${m.lab ? html`<span class="tiny bold" style="white-space:nowrap">${m.lab}${m.sep === '=' ? ' =' : ''}</span>` : ''}${cellBox(it, i, c, m, done)}</div>`)}${p.more && !done && cellList(it, i, p).length < 12 ? html`<button class="btn sm" style="height:40px;padding:0 10px;white-space:nowrap" onPointerDown=${(e) => e.preventDefault()} onClick=${() => addCell(it, i, p)}>+ 칸 더</button>` : ''}</div>${p.more && !done ? html`<span class="tiny muted">답이 여러 개면 [+ 칸 더]를 눌러 한 칸에 하나씩</span>` : ''}</div>`;
   // 문제 번호표에서 누르면 그 문제로 이동
   function jump(it) {
     const el = box.current && box.current.querySelector(`[data-q="${it.key}"]`);
@@ -354,7 +377,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     const ui = ST_UI[c.st] || ax || null;
     const open = c.st === 'bad' && !!reopen[it.key];
     const done = c.st === 'ok' || c.st === 'lock' || c.st === 'chk' || (c.st === 'bad' && !open);
-    const left = OC.MAX_TRIES - (Number(c.n) || 0);
+    const left = OC.leftOf(c, MX);
     // 틀린 문제: ✗ 버튼을 누르면 답을 지우고 다시 적을 수 있음 (누르기 전에는 잠겨 있어서 채점을 또 눌러도 기회가 안 줄어요)
     const tag = ax ? html`<span class="tiny bold" style=${`text-align:right;white-space:nowrap;color:${ax.c}`}>${ax.t}</span>`
       : c.st === 'bad' && !open
@@ -388,7 +411,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   return html`<${Modal} title="채점" icon="Memo" wide=${true} keep=${true} onClose=${closeSafe}>
     <div class="stack" style="gap:10px" ref=${box}>
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
-      <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. 같은 문제를 ${OC.MAX_TRIES}번 틀리면 아빠가 봐요.
+      <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. ${MX ? `같은 문제를 ${MX}번 틀리면 아빠가 봐요.` : ''}
         <div class="tiny muted" style="margin-top:4px">${neutral ? '칸마다 답 하나씩 · 분수·대분수·√·제곱은 아래 수식 버튼으로 만들어요 · 한글 답은 [가 한글] · ①은 1, ㉠은 ㄱ · 단위가 있는 답은 단위 버튼으로 단위까지 적어야 맞아요 · 안 푼 문제는 비워 둬요' : '칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위가 있는 답은 단위까지 적어야 맞아요 · 안 푼 문제는 비워 둬요'}</div></div></div>
       ${dad && html`<div class="row wrap" style="gap:8px;align-items:center;padding:10px 12px;border:2px solid #15803D;border-radius:12px;background:#F0FDF4">
         <${Emo} name="Memo" size=${22} /><div class="grow small" style="min-width:200px"><b>아빠가 책에 채점한 대로 넣어요.</b> 문제마다 <b style="color:#15803D">○ 맞음</b> 또는 <b style="color:#BE123C">✗ 틀림</b>을 누르고 <b>아빠 채점 저장</b>을 눌러요. 틀린 문제는 오답노트에 들어가고, 다시 풀어서 아빠께 채점받은 뒤 또 넣어요.</div>
@@ -497,7 +520,7 @@ function CheckCard({ kid, c }) {
       ${c.status === 'pass' && html`<span class="badge good">답 입력 통과</span>`}</div>
     ${c.status === 'pass' && html`<div class="tiny muted" style="margin-top:4px">맞음 ${(c.cnt || {}).ok || 0}${firstWrong ? ` · 처음 틀림(오늘 고침): ${firstWrong}` : ''}${(c.cnt || {}).todo ? ` · 안 푼 문제 ${(c.cnt || {}).todo}` : ''}${Object.values(q).some((v) => v && v.by === 'dad') ? ` · 아빠 채점(○/✗) 넣은 문제 ${Object.values(q).filter((v) => v && v.by === 'dad').length}` : ''}</div>`}
     ${look.length > 0 && html`<div class="stack" style="gap:4px;margin-top:8px"><b class="tiny">아빠 확인 (아이 답 ↔ 정답)</b>
-      ${look.map((it) => html`<div key=${it.key} class="small">${OC.nm(it)} <span class="tiny muted">${q[it.key].st === 'lock' ? `${OC.MAX_TRIES}번 틀림` : '모양이 달라요'}</span>: <b>${(q[it.key].i || []).map((v) => (Array.isArray(v) ? v.join(', ') : v)).filter(Boolean).join(' / ') || '-'}</b> ↔ <b>${it.ans}</b></div>`)}</div>`}
+      ${look.map((it) => html`<div key=${it.key} class="small">${OC.nm(it)} <span class="tiny muted">${q[it.key].st === 'lock' ? `${OC.usedOf(q[it.key])}번 틀림` : '모양이 달라요'}</span>: <b>${(q[it.key].i || []).map((v) => (Array.isArray(v) ? v.join(', ') : v)).filter(Boolean).join(' / ') || '-'}</b> ↔ <b>${it.ans}</b></div>`)}</div>`}
     ${holds.length > 0 && c.status !== 'skip' && html`<div class="tiny" style="margin-top:6px">책에서 확인: ${holds.map((it) => `${OC.nm(it)}(${it.why})`).join(', ')}</div>`}
     ${sh === undefined && html`<div class="tiny muted" style="margin-top:6px">정답표 확인 중…</div>`}
     ${(c.status === 'skip' || c.status === 'redo') ? html`<div class="stack" style="gap:6px;margin-top:10px">
@@ -523,6 +546,7 @@ export function OatCheckAdmin({ kid }) {
       ${!OC.shapeOn(kid) && html`<div class="row wrap small" style="gap:6px;align-items:center">수식 버튼 단계 ${[1, 2, 3].map((n) => html`<button key=${n} class=${'btn sm' + (OC.kbLevel(kid) === n ? ' primary' : '')} style="height:30px;min-width:34px;padding:0 8px" onClick=${() => OC.setKbLevel(kid.id, n)}>${n}</button>`)}
         <span class="tiny muted">1: 숫자·분수·대분수·부등호 · 2: + 괄호·쉼표·π·° · 3: + √·제곱·문자·±·≤≥. 아이도 채점 창에서 바꿀 수 있어요</span></div>`}
     </div>`}
+    ${on && html`<div class="row wrap small" style="gap:6px;align-items:center;margin-bottom:10px"><b>채점 기회</b>${OC.TRY_CHOICES.map((n) => html`<button key=${n} class=${'btn sm' + (OC.triesOf(kid) === n ? ' primary' : '')} style="height:30px;min-width:40px;padding:0 8px" onClick=${() => { OC.setTries(kid.id, n); toast(`채점 기회: ${n ? n + '번' : '제한 없음'} (다음 숙제부터)`, 'Memo'); }}>${n ? n + '번' : '제한 없음'}</button>`)}<span class="tiny muted">같은 문제를 이만큼 틀리면 아빠 확인으로 넘어가요. 다음 숙제부터 적용 · 형식 실수, 같은 틀린 답 다시 채점, 사진 AI가 채운 답이 처음 틀린 것은 안 세요</span></div>`}
     ${list.length ? html`<div class="stack" style="gap:10px">${list.map((c) => html`<${CheckCard} key=${c.date + c.taskId} kid=${kid} c=${c} />`)}</div>` : html`<div class="muted small">없어요</div>`}
     ${fixing.length > 0 && html`<div class="tiny muted" style="margin-top:8px">아이가 다시 푸는 중: ${fixing.map((c) => `${md(c.date)} ${c.title} (${c.fix})`).join(' · ')}</div>`}
   </section>`;
