@@ -9,6 +9,9 @@ const JAMO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊ';
 // 한글로 쓴 단위(제곱센티미터 등)도 단위로 봄. 긴 것부터 (제곱센티미터가 센티미터·미터보다 먼저)
 const UNITS = '세제곱센티미터|세제곱미터|제곱킬로미터|제곱센티미터|제곱밀리미터|제곱미터|킬로미터|센티미터|밀리미터|미터|킬로그램|밀리그램|그램|밀리리터|리터|㎠|㎤|㎡|㎥|㎝|㎜|㎞|㎏|㎎|㎖|ℓ|cm\\^2|cm\\^3|m\\^2|m\\^3|cm²|cm2|cm³|cm3|m²|m2|m³|m3|mm|cm|km|m|kg|mg|g|mL|ml|L|l|t|°C|℃|°|원|개|명|권|대|봉지|상자|판|자루|장|살|마리|도|배|쪽|번|회|일|주일|주|년|점|층|가지|송이|병|컵|켤레|그루|척|채|통|봉|묶음|줄|칸|조각|시간|분|초|개월|달|바퀴|걸음|팀|모둠|반|조|군데|곳|쌍|변|면|꼭짓점|개씩';
 
+
+// 영어 단위·기호 바로 뒤에 한글이 붙거나 한글 바로 뒤에 숫자가 붙으면 띄어 읽음 (4.4kg초과7.4kg이하 ↔ 4.4kg 초과 7.4kg 이하). 수식 칸이 띄어쓰기를 지워서 붙어 들어옴
+const koSpace = (s) => String(s).replace(/([A-Za-z²³°℃)])(?=[가-힣])/g, '$1 ').replace(/([가-힣])(?=[\d(])/g, '$1 ');
 // 답에서 앞머리 정리
 const stripHead = (s) => String(s || '').trim()
   .replace(/^\((?:위|아래|왼쪽|오른쪽|앞|뒤)[^)]{0,6}부터\)\s*/, '')
@@ -160,7 +163,7 @@ export function cellFill(kind, v) {
 
 // 비교용으로 모양 맞추기
 export function canon(x, spaceMixed = true) {
-  let s = stripHead(x);
+  let s = koSpace(stripHead(x));
   s = s.replace(/에\s*○\s*표/g, '');
   s = s.replace(/[①-⑩]/g, (c) => String(CIRC.indexOf(c) + 1));
   s = s.replace(/[㉠-㉩]/g, (c) => JAMO[KCIRC.indexOf(c)]);
@@ -273,7 +276,7 @@ const U_ALIAS = [
 const U_RE = new RegExp('(?<=[\\dπ)²³])\\s*(세제곱센티미터|세제곱미터|제곱킬로미터|제곱센티미터|제곱밀리미터|제곱미터|[ckm]?m\\s*(?:\\^\\s*[23]|[²³₂₃]|[23](?![\\d.]))|°C|℃|' + UNITS.replace(/\\\^/g, '^') + ')(?![가-힣A-Za-z])(?!\\s*[-+=<>≤≥/^*])', 'gi');
 function unitOf(u) { const t = u.replace(/\s+/g, ''); for (const [k, re] of U_ALIAS) if (re.test(t)) return k; return t.toLowerCase(); }
 export function unitSig(s) {
-  const t = stripHead(s).replace(/[−–—]/g, '-');
+  const t = koSpace(stripHead(s)).replace(/[−–—]/g, '-');
   const out = []; let m; U_RE.lastIndex = 0;
   while ((m = U_RE.exec(t))) { if (m[1] === '대' && /^\s*\d/.test(t.slice(U_RE.lastIndex))) continue; out.push(unitOf(m[1])); }
   return out;
