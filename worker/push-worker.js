@@ -311,6 +311,64 @@ function weeklyMsgs(kids, today, nowMs) {
 }
 
 // force: 'weather' | 'homework' | 'weekly' (즉시 실행) · dry: 보내지 않고 내용만 돌려줌
+// ---------- 판독 고친 기록 → 아이별 글씨 주의 안내 (매일 새벽 4시 이후 한 번, 하루치 모아서 바로 반영) ----------
+// 앱이 families/{fam}/aiFix/{날짜}/{id} = { kid, ai, fin, st, book, q } 를 남김 (사진 없음, 글자만)
+// 최근 14일 기록에서 AI가 잘못 읽은 글자 짝(1↔7)·놓친 단위·놓친 부호를 세어 2번 이상인 것만 aiHints/{아이}.text 로 → /ai/read·/ai/verify 프롬프트에 붙음
+const FIX_DAYS = 14;
+function fixKinds(ai, fin) {
+  const n = (s) => String(s || '').replace(/\s+/g, '').replace(/[|]/g, ',').replace(/\/(?=,|$)/g, '');
+  const a = n(ai), b = n(fin);
+  if (!a || !b || a === b || a.length > 40 || b.length > 40) return [];
+  // 글자 맞추기 (LCS): 바뀐 글자 짝 · AI가 빠뜨린 글자 · AI가 더 읽은 글자
+  const L = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const ops = []; let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { i++; j++; continue; }
+    if (i < a.length && j < b.length && L[i + 1][j + 1] >= Math.max(L[i + 1][j], L[i][j + 1])) { ops.push({ t: 'sub', x: a[i], y: b[j] }); i++; j++; continue; }
+    if (j < b.length && (i >= a.length || L[i][j + 1] >= L[i + 1][j])) { ops.push({ t: 'miss', y: b[j] }); j++; continue; }
+    ops.push({ t: 'extra', x: a[i] }); i++;
+  }
+  if (ops.length > 3 || ops.filter((o) => o.t === 'sub').length > 2) return ['diff']; // 너무 많이 다르면 글씨 문제가 아니라 아이가 답을 바꾼 것일 수 있음 → 짝으로 안 셈
+  const out = [];
+  const missed = ops.filter((o) => o.t === 'miss').map((o) => o.y).join('');
+  if (/^[a-zA-Z²³°]+$/.test(missed) && /\d[a-zA-Z²³°]+$/.test(b)) out.push('unit');
+  else if (missed === '-') out.push('minus');
+  else if (/^\d+$/.test(missed)) out.push('digit');
+  for (const o of ops) if (o.t === 'sub') out.push('p:' + [o.x, o.y].sort().join('↔'));
+  return out;
+}
+const HINT_TEXT = { unit: '숫자 뒤에 작게 쓴 단위 글자를 놓침', minus: '앞의 - 부호를 놓침', digit: '칸 밖이나 끝의 숫자를 놓침' };
+async function aiHintsDaily(fam) {
+  const kst = new Date(Date.now() + 9 * 3600000);
+  const today = kst.toISOString().slice(0, 10);
+  if (kst.getUTCHours() < 4) return null;
+  const doneDay = await getJson('families/' + fam + '/aiHints/_day');
+  if (doneDay === today) return null;
+  await putJson('families/' + fam + '/aiHints/_day', today);
+  const all = (await getJson('families/' + fam + '/aiFix')) || {};
+  const from = new Date(kst.getTime() - FIX_DAYS * 86400000).toISOString().slice(0, 10);
+  const by = {};
+  for (const [d, m] of Object.entries(all)) {
+    if (d < from) { await putJson('families/' + fam + '/aiFix/' + d, null); continue; } // 14일 지난 기록은 지움
+    if (d >= today) continue; // 어제까지 하루치
+    for (const x of Object.values(m || {})) {
+      if (!x || !/^[a-z0-9_-]{1,24}$/i.test(String(x.kid || ''))) continue;
+      const k = (by[x.kid] = by[x.kid] || { n: 0, c: {} });
+      k.n++;
+      for (const t of new Set(fixKinds(x.ai, x.fin))) if (t !== 'diff') k.c[t] = (k.c[t] || 0) + 1;
+    }
+  }
+  const out = {};
+  for (const [kid, k] of Object.entries(by)) {
+    const top = Object.entries(k.c).filter(([, c]) => c >= 2).sort((p, q) => q[1] - p[1]).slice(0, 6);
+    const text = top.map(([t, c]) => (t.startsWith('p:') ? t.slice(2).replace('↔', ' ↔ ') + ' 헷갈림' : HINT_TEXT[t] || t) + ` (${c}번)`).join(', ');
+    out[kid] = { at: Date.now(), day: today, fixes: k.n, tips: Object.fromEntries(top), text };
+    await putJson('families/' + fam + '/aiHints/' + kid, out[kid]);
+  }
+  return { day: today, kids: Object.keys(out).length };
+}
+
 async function runFamily(fam, env, opt = {}) {
   const kst = new Date(Date.now() + 9 * 3600000);
   const today = opt.today || kst.toISOString().slice(0, 10);
@@ -364,6 +422,11 @@ const aiFreeModels = (env) => [env.GEMINI_MODEL_FREE, env.GEMINI_MODEL, 'gemini-
 // 2단계 재검증(틀리게 읽힌 소수 문제만 정밀 확인): Pro 우선 → Flash 백업
 const aiVerifyModels = (env) => [env.GEMINI_MODEL_PRO, 'gemini-2.5-pro', 'gemini-pro-latest', env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-2.5-flash'].filter((m, i, a) => m && a.indexOf(m) === i);
 
+// 여러 번 고쳐 쓴 답·채점 표시 (하루알 12/18 실제 숙제 사진 시험 뒤 넣은 규칙과 같음)
+const AI_STRUCK = '아이가 답을 여러 번 쓴 경우가 많습니다. (1) 줄이나 표시가 그어진 답은 모두 버린 답입니다: 아이가 지운 줄(가로줄·두 줄·새까맣게 칠함)과 부모가 틀렸다고 그은 표시(빗금 /, X, 색연필 줄)가 걸친 답. 표시가 숫자 일부만 지나가도 그 답 전체를 버리세요. (2) 버린 답 근처(오른쪽, 위, 아래, 맨 아래 줄)에 아무 표시 없이 다시 쓴 답이 있으면 그것이 최종 답입니다. 네모가 없어도 됩니다. 예: "9π-3"에 빗금이 있고 오른쪽에 "18π-36" → 18π-36. "54"에 줄이 있고 그 위에 "500" → 500. (3) 표시 없는 답이 하나도 없으면 빈 칸. 표시 없는 답이 둘 이상이면 나중에 쓴 쪽(보통 오른쪽·아래·덧쓴 것)을 적고 sure=false. (4) 부모가 색연필로 고쳐 쓴 글씨(예: "6→0", 화살표, 옆에 적은 바른 답)는 아이 답이 아닙니다. 읽지 마세요. 부모 표시가 있는 답밖에 없으면 빈 칸입니다. (5) 부모의 맞음 표시(동그라미, 체크)는 답을 버리는 표시가 아닙니다. 계산 낙서는 답에 넣지 마세요.';
+// 이 아이 글씨에서 최근 AI가 잘못 읽은 것 (판독 고친 기록을 매일 새벽 모아 aiHints/{아이}에 둠). 값을 정해 주지 않고 '더 자세히 보라'고만 알림
+const aiHintLine = (meta) => (meta.hint ? [`14. 이 아이 글씨 주의 (최근 아이가 고친 판독 기록): ${meta.hint}. 이 부분은 획을 더 자세히 보고 구분하세요. 그래도 헷갈리면 sure=false. 이 안내 때문에 보이는 값을 바꿔 읽지는 마세요.`] : []);
+
 function aiPrompt(meta) {
   const lines = (meta.items || []).slice(0, 160).map((it) => {
     // 칸 모양(대분수·분수…)은 알려 주지 않음: 정답 모양에서 나온 힌트라서, AI가 아이 답을 정답 모양으로 고쳐 풀어 버리는 일이 있었음 (진분수 31/32 → 대분수 1 7/24)
@@ -381,6 +444,8 @@ function aiPrompt(meta) {
     '3. 답 칸(네모, 빈칸, 밑줄, 괄호, "답:" 옆)에 쓴 최종 답만 옮기고, 풀이 과정의 중간 계산은 옮기지 마세요.',
     '4. 중요 — 아이 글씨가 네모칸·밑줄·괄호 밖으로 삐져나오거나 칸 위·아래·옆 여백에 걸쳐 쓰여 있어도, 그 답의 일부인 숫자·부호(-, ±)·기호는 빠짐없이 끝까지 이어서 읽으세요.',
     '5. 중요 — 수학 기호를 정확히 구분하세요: 오른쪽 위에 작게 쓴 지수(예: x^2, 3^2)를 일반 숫자(x2, 32)로 합쳐 읽지 마세요. 루트(√)는 √3 또는 √(x+1)처럼 근호 범위를 정확히 적고, 괄호 ( )가 쓰여 있으면 생략하지 마세요.',
+    `5-1. ${AI_STRUCK}`,
+    '5-2. 사진이 옆으로 돌아가 있거나 비스듬해도 문제 번호를 찾아 그 문제 옆·아래의 답을 읽으세요.',
     '6. 답을 아예 안 쓴 문제는 cells를 빈 문자열로 두고 sure=false.',
     '7. 썼지만 흐리거나 지워졌거나, 숫자·기호 하나라도 확실하지 않으면 보이는 대로 최선의 값을 cells에 적되 sure=false로 두세요. 추측해서 sure=true로 하지 마세요.',
     '8. 표기: 분수는 분자/분모 (3/4), 대분수는 "2 1/4", 거듭제곱은 x^2·3^2, 제곱근은 √3·√(x+1), 괄호는 ( ), π, 원문자는 ①②, 기호는 ㄱㄴ㉠, 부등호는 < > = ≤ ≥, 음수는 -. 단위(cm, cm², °, 개 등)는 아이가 쓴 그대로 붙여 적고, 아이가 단위를 안 썼으면 붙이지 마세요.',
@@ -388,6 +453,9 @@ function aiPrompt(meta) {
     '9. 각 문제의 cells는 목록에 적힌 칸 수와 같은 개수로, 칸 순서대로 채우세요.',
     '10. 사진에 없는 쪽의 문제는 cells를 빈 문자열로, sure=false.',
     '11. 중요 — 문제마다 found를 적으세요: 그 문제 번호가 사진에 인쇄되어 보이면 true, 안 보이면 false. found=false면 cells는 빈 문자열, sure=false. 목록의 번호가 사진에 없을 때 사진에 있는 다른 번호 문제의 답을 대신 옮겨 넣지 마세요.',
+    '12. box: 문제마다 아이가 쓴 답(지운 답, 다시 쓴 답 모두)을 감싸는 상자 [ymin, xmin, ymax, xmax], 사진 크기를 0~1000으로 본 값. 풀이 과정 전체가 아니라 답 부분만. 답이 없으면 빈 배열.',
+    '13. order: 그 문제의 인쇄된 문제 글을 보고 적으세요. "순서대로", "차례대로", "큰 것부터", "작은 순서로"처럼 순서를 정해 쓰라는 말이 있으면 "seq", 그런 말 없이 "모두", "모든", "있는 대로" 고르거나 쓰라는 말이 있으면 "all", 둘 다 없으면 "none". ("모두 순서대로"는 "seq")',
+    ...aiHintLine(meta),
     '문제 목록:',
     lines
   ].join('\n');
@@ -406,8 +474,11 @@ function aiVerifyPrompt(meta) {
     '1. 문제를 풀거나 정답을 추측하지 마세요. 오직 사진 속 연필 획만 보고 아이가 실제로 적은 답 그대로 적으세요. 분수 모양(진분수·가분수·대분수)과 쓴 순서도 바꾸지 마세요.',
     '2. 네모칸·밑줄·괄호 밖으로 삐져나온 숫자·부호(-, ±)·기호, 오른쪽 위 작은 지수(x^2, 3^2), 루트(√), 괄호 ( ), 흐린 연필 가로획(예: 4와 11의 구분)을 아주 세밀하게 확인하세요.',
     '3. 먼저 실제로 보이는 획의 특징과 글씨를 seen에 짧게 적고, 정돈된 최종 표기를 cells에 넣으세요.',
+    ...(meta.zoomN ? ['3-1. 첫 사진은 쪽 전체이고, 그다음 사진들은 문제별 답 부분을 크게 자른 것입니다(전체 사진과 같은 방향이라 옆으로 누워 있을 수 있음). 글자는 확대 사진에서 읽고, 어느 문제의 답인지와 표시는 전체 사진으로 확인하세요.'] : []),
     '4. 눈으로 보아 어떤 숫자인지 확실하면 sure=true. 글씨가 너무 흐리거나 두 숫자로 헷갈려 객관적으로 판단하기 어려우면 가장 가까운 값을 cells에 적되 반드시 sure=false로 두세요.',
     '5. cells 표기: 분수는 a/b, 대분수는 "2 1/4", 거듭제곱은 x^2, 제곱근은 √3·√(x+1), 괄호는 ( ), 음수는 -. 바깥 괄호는 빼고, 단위(개, cm, kg, km, m, L 등)는 숫자 뒤에 작게·흘려 썼어도 아이가 쓴 그대로 붙여 적되, 안 썼거나 인쇄된 단위면 붙이지 마세요. 칸 수와 같은 개수로 채우세요.',
+    `4-1. ${AI_STRUCK}`,
+    ...aiHintLine(meta).map((x) => x.replace(/^14\./, '6.')),
     '정밀 재판독 목록:',
     lines
   ].join('\n');
@@ -467,7 +538,9 @@ async function aiCall(prompt, schema, img, env, opt = {}) {
   const mk = (think) => {
     const gc = { temperature: 0, responseMimeType: 'application/json', responseSchema: schema };
     if (think) gc.thinkingConfig = { thinkingLevel: think };
-    const h = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }] }], generationConfig: gc }).split('@@IMG@@');
+    // extras: 확대 사진 등 추가 그림 [{ text, b64 }] (전체 사진 뒤에 붙임)
+    const ex = (opt.extras || []).flatMap((x) => [{ text: x.text }, { inline_data: { mime_type: 'image/jpeg', data: x.b64 } }]);
+    const h = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: '@@IMG@@' } }, ...ex] }], generationConfig: gc }).split('@@IMG@@');
     return h[0] + img + h[1];
   };
   const think = opt.think !== undefined ? opt.think : (env.AI_THINK === 'off' ? '' : (env.AI_THINK || 'low'));
@@ -522,20 +595,25 @@ async function aiCall(prompt, schema, img, env, opt = {}) {
 }
 
 async function aiRead(meta, img, env) {
-  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, found: { type: 'BOOLEAN' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'found', 'cells', 'sure'] } } }, required: ['items'] };
+  const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, found: { type: 'BOOLEAN' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' }, box: { type: 'ARRAY', items: { type: 'INTEGER' } }, order: { type: 'STRING', enum: ['seq', 'all', 'none'] } }, required: ['key', 'found', 'cells', 'sure'] } } }, required: ['items'] };
   const r = await aiCall(aiPrompt(meta), schema, img, env);
   if (!r.ok) return r;
   // 사진에 그 문제 번호가 없으면(found=false) 읽은 값을 버림: 다른 문제의 답이 엉뚱한 번호로 채점되지 않게 (12/19 기본유형 147쪽 사진이 18·19번으로 채점된 일)
-  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => (x.found === false ? { key: x.key, cells: (x.cells || []).map(() => ''), sure: false, nf: true } : { key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
+  const box4 = (b) => (Array.isArray(b) && b.length === 4 && b.every((v) => Number.isFinite(Number(v))) && b[2] > b[0] && b[3] > b[1] ? b.map((v) => Math.max(0, Math.min(1000, Math.round(Number(v))))) : null);
+  const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => (x.found === false ? { key: x.key, cells: (x.cells || []).map(() => ''), sure: false, nf: true } : { key: x.key, cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure, ...(box4(x.box) ? { box: box4(x.box) } : {}), ...(x.order === 'seq' || x.order === 'all' ? { order: x.order } : {}) }));
   return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
 }
 
 async function aiVerify(meta, img, env) {
   const schema = { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { key: { type: 'STRING' }, seen: { type: 'STRING' }, cells: { type: 'ARRAY', items: { type: 'STRING' } }, sure: { type: 'BOOLEAN' } }, required: ['key', 'seen', 'cells', 'sure'] } } }, required: ['items'] };
-  const r = await aiCall(aiVerifyPrompt(meta), schema, img, env, { think: 'medium', budget: 60000, proModels: aiVerifyModels(env) });
+  // 확대 사진 (앱이 1차 box로 잘라 보냄, 최대 8장)
+  const zoom = (Array.isArray(meta.zoom) ? meta.zoom : []).filter((z) => z && typeof z.b64 === 'string' && z.b64.length > 500 && z.b64.length < 900000).slice(0, 8);
+  meta.zoomN = zoom.length;
+  const extras = zoom.map((z) => ({ text: `key=${String(z.key || '').slice(0, 40)} 답 부분 확대:`, b64: z.b64 }));
+  const r = await aiCall(aiVerifyPrompt(meta), schema, img, env, { think: 'medium', budget: 60000, proModels: aiVerifyModels(env), extras });
   if (!r.ok) return r;
   const items = (r.out.items || []).filter((x) => x && typeof x.key === 'string').map((x) => ({ key: x.key, seen: String(x.seen || '').slice(0, 60), cells: (x.cells || []).map((v) => String(v ?? '').slice(0, 60)), sure: !!x.sure }));
-  return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec };
+  return { ok: true, model: r.model, via: r.via, items, tok: r.tok, tried: r.tried, sec: r.sec, zoom: zoom.length };
 }
 
 async function aiRoute(req, env, path) {
@@ -547,6 +625,10 @@ async function aiRoute(req, env, path) {
   const fam = String(meta.family || '');
   if (!/^kq-[a-z0-9]{20,}$/.test(fam) || !aiFamOk(fam, env)) return json({ error: 'family' }, 403);
   const max = Number(env.AI_DAILY_MAX) || 150;
+  // 이 아이 글씨 주의 안내 (매일 새벽 판독 고친 기록으로 만듦). 읽기·다시 읽기에만 씀
+  if ((path === '/ai/read' || path === '/ai/verify') && /^[a-z0-9_-]{1,24}$/i.test(String(meta.kid || ''))) {
+    try { const h = await getJson('families/' + fam + '/aiHints/' + meta.kid); meta.hint = h && typeof h.text === 'string' ? h.text.slice(0, 300) : ''; } catch (_) { meta.hint = ''; }
+  } else meta.hint = '';
   if (path === '/ai/status') {
     const u = await aiUse(fam);
     return json({ on: !!(env.GEMINI_KEY || env.GEMINI_KEY_FREE), pro: !!env.GEMINI_KEY, free: !!env.GEMINI_KEY_FREE, max, used: Number(u.n) || 0 });
@@ -567,7 +649,7 @@ async function aiRoute(req, env, path) {
   if (path === '/ai/verify') {
     const r = await aiVerify(meta, img, env);
     await aiUse(fam, r.ok ? { n: 1, verify: 1, tok: r.tok || 0 } : { n: 1, fail: 1 });
-    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/reads/' + Date.now(), { t: 'verify', ok: !!r.ok, model: r.model || '', error: r.error || '', in: (meta.items || []).slice(0, 30).map((x) => x.key + '=' + (x.kidRead || '')), out: (r.items || []).slice(0, 30).map((x) => x.key + '=' + x.cells.join('|') + (x.sure ? '' : '?') + (x.seen ? ' [' + x.seen + ']' : '')) }); } catch (_) {}
+    try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/reads/' + Date.now(), { t: 'verify', ok: !!r.ok, zoom: r.zoom || 0, model: r.model || '', error: r.error || '', in: (meta.items || []).slice(0, 30).map((x) => x.key + '=' + (x.kidRead || '')), out: (r.items || []).slice(0, 30).map((x) => x.key + '=' + x.cells.join('|') + (x.sure ? '' : '?') + (x.seen ? ' [' + x.seen + ']' : '')) }); } catch (_) {}
     try { await putJson('families/' + fam + '/aiUsage/' + aiToday() + '/verify', { at: Date.now(), ok: !!r.ok, sec: r.sec || 0, model: r.model || '', n: (r.items || []).length, sure: (r.items || []).filter((x) => x.sure).length }); } catch (_) {}
     return json(r);
   }
@@ -608,5 +690,6 @@ export default {
   async scheduled(event, env, ctx) {
     const fams = String(env.FAMILY_CODE || '').split(',').map((s) => s.trim()).filter((s) => /^kq-[a-z0-9]{20,}$/.test(s));
     ctx.waitUntil(Promise.all(fams.map((f) => runFamily(f, env).then((l) => console.log(JSON.stringify(l))).catch((e) => console.log('error', String(e))))));
+    ctx.waitUntil(Promise.all(fams.map((f) => aiHintsDaily(f).then((l) => l && console.log('aiHints ' + JSON.stringify(l))).catch((e) => console.log('aiHints error', String(e))))));
   }
 };
