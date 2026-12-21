@@ -6,6 +6,7 @@ import { KoreanCard, KoreanModal } from './idiom.js';
 import { VocabTab } from './vocab.js';
 import { TalkView, Avatar } from './talk.js';
 import { PetWorld, worldUsage } from './world.js';
+import { FocusOverlay } from './focus.js';
 import { KidPinSetModal } from './kidlock.js';
 import { OatCard } from './oat.js';
 import { OatFixStrip } from './oatcheck.js';
@@ -33,6 +34,8 @@ export function kidTheme(kid) {
 
 export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
   const [pinSet, setPinSet] = useState(false);
+  const [focusDismissed, setFocusDismissed] = useState(null);
+  const [focusEvo, setFocusEvo] = useState(null);
   const kid = M.getKid(kidId);
   if (!kid) return html`<div class="picker"><${Empty} title="프로필을 찾을 수 없어요" /></div>`;
   const pet = M.activePet(kid);
@@ -42,6 +45,10 @@ export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
   const pending = M.tasksFor(kid, todayKey(0)).filter((t) => !t.done).length;
   const unread = unreadCount(kidId);
   const badgeFor = (id) => (id === 'missions' && pending > 0 ? { n: pending, cls: 'accent' } : id === 'talk' && unread > 0 ? { n: unread, cls: 'bad' } : null);
+  const run = M.runningTimer(kid);
+  const runKey = run ? `${run.date}|${run.id}|${run.tm.startedAt}` : null;
+  const focusEnabled = M.focusModeOn(kid);
+  const showFocus = !!run && focusEnabled && focusDismissed !== runKey;
 
   return html`<div class="shell" style=${kidTheme(kid)}>
     <aside class="sidebar">
@@ -79,13 +86,16 @@ export function KidApp({ kidId, tab, setTab, onExit, onParent }) {
         ${tab === 'home' && html`<${Home} kid=${kid} pet=${pet} setTab=${setTab} />`}
         ${tab === 'missions' && html`<${MissionsTab} kid=${kid} />`}
         ${tab === 'vocab' && html`<${VocabTab} kid=${kid} />`}
-        ${tab === 'pet' && html`<${PetRoom} kid=${kid} openWorld=${() => setTab('world')} />`}
+        ${tab === 'pet' && html`<${PetRoom} kid=${kid} openWorld=${() => setTab('world')} onGoMissions=${() => setTab('missions')} />`}
         ${tab === 'world' && html`<${PetWorld} kid=${kid} onBack=${() => setTab('pet')} />`}
         ${tab === 'schedule' && html`<${ScheduleTab} kid=${kid} />`}
         ${tab === 'talk' && html`<${TalkView} me=${kidId} />`}
       </div>
     </main>
     ${pinSet && html`<${KidPinSetModal} kid=${kid} onClose=${() => setPinSet(false)} />`}
+    ${showFocus && html`<${FocusOverlay} kid=${kid} run=${run} onExit=${() => setFocusDismissed(runKey)} onDone=${(r) => { setFocusDismissed(null); if (r && (r.evolved || r.legendary)) setTimeout(() => setFocusEvo({ from: r.prevStage, to: r.nextStage }), 700); }} />`}
+    ${run && focusEnabled && !showFocus && html`<button class="focus-fab" onClick=${() => setFocusDismissed(null)}><i class="dot"></i>집중 모드 돌아가기</button>`}
+    ${focusEvo && html`<${EvolutionOverlay} pet=${M.activePet(M.getKid(kid.id)) || pet} from=${focusEvo.from} to=${focusEvo.to} onDone=${() => setFocusEvo(null)} />`}
     <nav class="tabbar">
       ${TABS.map((t) => {
         const b = badgeFor(t.id);
@@ -252,7 +262,7 @@ function MissionsTab({ kid }) {
 }
 
 // ---------- 펫 방 ----------
-function PetRoom({ kid, openWorld }) {
+function PetRoom({ kid, openWorld, onGoMissions }) {
   const pet = M.activePet(kid);
   const pets = M.petsOf(kid);
   const bal = M.talentBalance(kid);
@@ -290,7 +300,7 @@ function PetRoom({ kid, openWorld }) {
           <div class="row"><h2 style="font-size:22px;font-weight:900;letter-spacing:-.03em">${petDisplayName(pet)}</h2>
             <button class="icon-btn sm" title="이름 짓기" onClick=${() => setRename(true)}><${Icon} name="pencil" size=${15} /></button></div>
         </div>
-        <div class="row" style="gap:6px"><${MoodBadge} mood=${mood} /><button class="btn sm world-btn" onClick=${openWorld}><${Icon} name="globe" size=${16} />펫 월드${(() => { const wu = worldUsage(kid); return wu.left > 0 ? ` · ${Math.ceil(wu.left / 60)}분` : ' · 오늘 끝'; })()}</button></div>
+        <div class="row" style="gap:6px"><${MoodBadge} mood=${mood} /><button class="btn sm world-btn" onClick=${openWorld}><${Icon} name=${gate.locked ? 'lock' : 'globe'} size=${16} />펫 월드${gate.locked ? ' · 잠김' : (() => { const wu = worldUsage(kid); return wu.left > 0 ? ` · ${Math.ceil(wu.left / 60)}분` : ' · 오늘 끝'; })()}</button></div>
       </div>
       <div class="pet-stage-wrap" ref=${stageRef}>
         <${PetStage} pet=${pet} mood=${mood} interactive=${true} fx=${fx} />
@@ -303,9 +313,14 @@ function PetRoom({ kid, openWorld }) {
       <div style="margin-top:10px"><${EvolutionLine} species=${pet.species} stage=${pet.stage} /></div>
     </section>`;
   const shopCard = html`<section class="card fill">
-        <div class="card-h"><${Emo} name="Shortcake" size=${28} /><div class="grow"><h2>먹이 상점</h2><div class="muted small">달란트로 먹이를 주면 펫이 자라요</div></div></div>
-        ${gate.locked && html`<div class="tip small" style="background:#FEF3C7;margin-bottom:8px"><${Emo} name="Locked" size=${20} /><div><b>수학·구몬 먼저!</b> ${M.gateText(gate)}를 끝내면 간식을 줄 수 있어요.</div></div>`}
-        <div class="card-body"><div class="food-grid">
+        <div class="card-h"><${Emo} name="Shortcake" size=${28} /><div class="grow"><h2>먹이 상점</h2><div class="muted small">${gate.locked ? '수학·구몬 숙제를 끝내면 열려요' : '달란트로 먹이를 주면 펫이 자라요'}</div></div>${gate.locked && html`<span class="badge warn"><${Icon} name="lock" size=${13} />잠김</span>`}</div>
+        ${gate.locked ? html`<div class="shop-lock">
+          <${Emo} name="Locked" size=${48} />
+          <div class="bold" style="font-size:17px">먹이 상점이 잠겨 있어요</div>
+          <div class="small muted" style="max-width:280px;line-height:1.5">${M.gateText(gate)}를 끝내면 먹이 상점과 펫 월드가 열려요!</div>
+          ${onGoMissions && html`<button class="btn primary sm" style="margin-top:4px" onClick=${onGoMissions}><${Icon} name="list-checks" size=${16} />숙제 하러 가기</button>`}
+        </div>`
+        : html`<div class="card-body"><div class="food-grid">
           ${FOODS.map((f) => html`<button key=${f.id} class=${'food ' + (bal < f.cost ? 'locked' : '')} onClick=${(e) => feed(f, e)}>
             ${pet.species.fav === f.id && html`<span class="fav badge bad" title="최애 간식">♥</span>`}
             <img src=${E(f.e)} alt="" />
@@ -313,11 +328,11 @@ function PetRoom({ kid, openWorld }) {
             <span class="fxp">+${pet.species.fav === f.id ? Math.round(f.xp * 1.5) : f.xp} XP</span>
             <span class="fcost"><img src=${E('Coin')} alt="" />${f.cost}</span>
           </button>`)}
-        </div></div>
+        </div></div>`}
       </section>`;
   const dexCard = html`<section class="card fill">
         <div class="card-h"><${Emo} name="Trophy" size=${28} /><div class="grow"><h2>펫 도감</h2><div class="muted small">전설 ${pets.filter((p) => p.xp >= MAX_PET_XP).length}/${SPECIES.length}</div></div>
-          <button class="btn sm world-btn" onClick=${openWorld}><${Icon} name="globe" size=${16} />펫 월드${(() => { const wu = worldUsage(kid); return wu.left > 0 ? ` · ${Math.ceil(wu.left / 60)}분` : ' · 오늘 끝'; })()}</button>
+          <button class="btn sm world-btn" onClick=${openWorld}><${Icon} name=${gate.locked ? 'lock' : 'globe'} size=${16} />펫 월드${gate.locked ? ' · 잠김' : (() => { const wu = worldUsage(kid); return wu.left > 0 ? ` · ${Math.ceil(wu.left / 60)}분` : ' · 오늘 끝'; })()}</button>
           <button class="btn sm" onClick=${() => setAdopt(true)}><${Icon} name="egg" size=${16} />입양</button></div>
         <div class="card-body"><div class="dex">
           ${SPECIES.map((sp) => {
@@ -340,7 +355,7 @@ function PetRoom({ kid, openWorld }) {
 
   if (phone) {
     return html`<div class="fit fade-in" style="display:flex;flex-direction:column;gap:10px">
-      <${Seg} cls="block" items=${[{ id: 'pet', label: '내 펫' }, { id: 'shop', label: '먹이 상점' }, { id: 'dex', label: '도감' }]} value=${panel} onChange=${setPanel} />
+      <${Seg} cls="block" items=${[{ id: 'pet', label: '내 펫' }, { id: 'shop', label: gate.locked ? '먹이 상점 🔒' : '먹이 상점' }, { id: 'dex', label: '도감' }]} value=${panel} onChange=${setPanel} />
       <div class="panel">${panel === 'pet' ? petCard : panel === 'shop' ? shopCard : dexCard}</div>
       ${overlays}
     </div>`;
