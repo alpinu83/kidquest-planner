@@ -164,7 +164,7 @@ export function normMath(v) {
 }
 
 const KD = { mixed: 'mixed', frac: 'frac', coord: 'coord', sign: 'sign', num: 'num' };
-const TRAILING_UNIT = /\s*(?:[ckm]?m\s*(?:\^\s*\(?[23]\)?|[²³])|cm|mm|km|m|kg|mg|g|mL|ml|L|ℓ|°C|℃|°|원|개|명|권|대|봉지|상자|자루|장|살|마리|도|배|쪽|번|회|일|주|년|점|층|가지|송이|병|컵|시간|분|초|조각|개씩)$/;
+const TRAILING_UNIT = /\s*(?:[ckm]?m\s*(?:\^\s*\(?[23]\)?|[²³])|cm|mm|km|m|kg|mg|g|mL|ml|L|ℓ|°C|℃|°|%|원|개|명|권|대|봉지|상자|자루|장|살|마리|도|배|쪽|번|회|일|주|년|점|층|가지|송이|병|컵|시간|분|초|조각|개씩)$/;
 const stripOuterParen = (s) => (/^\([^()]+\)$/.test(s) ? s.slice(1, -1).trim() : s);
 
 // 채점 화면의 문제 목록 → 모델에 보낼 설명 (정답 없이 번호·칸 모양만)

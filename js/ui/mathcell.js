@@ -136,7 +136,8 @@ const L3 = [K('√', ['ins', '\\sqrt{#?}']), K('xⁿ', ['cmd', 'moveToSuperscrip
 // \operatorname로 넣어야 뒤에 숫자를 이어 적어도 단위 밖으로 나가고, 지우기 한 번에 단위가 통째로 지워짐
 // 단위는 분수·제곱·√ 안이 아니라 바깥에 붙임 (분모 18을 적고 km를 누르면 18 km가 분모에 들어가 틀림이 됐음: 서완 응용 108쪽 37번)
 const UN = (t, lx, sup = '') => K(t, ['unit', '\\,\\operatorname{' + lx + '}' + (sup ? '^{' + sup + '}' : ''), ' ' + t]);
-const UNITS_KB = [UN('cm', 'cm'), UN('m', 'm'), UN('mm', 'mm'), UN('km', 'km'), UN('cm²', 'cm', '2'), UN('m²', 'm', '2'), UN('km²', 'km', '2'), UN('cm³', 'cm', '3'), UN('m³', 'm', '3'), UN('g', 'g'), UN('kg', 'kg'), UN('mL', 'mL'), UN('L', 'L'), UN('개', '개'), UN('명', '명'), UN('원', '원'), UN('배', '배'), UN('점', '점'), UN('번', '번'), UN('시간', '시간'), UN('분', '분'), UN('초', '초')];
+const PCT = K('%', ['unit', '\\%', '%']);
+const UNITS_KB = [PCT, UN('cm', 'cm'), UN('m', 'm'), UN('mm', 'mm'), UN('km', 'km'), UN('cm²', 'cm', '2'), UN('m²', 'm', '2'), UN('km²', 'km', '2'), UN('cm³', 'cm', '3'), UN('m³', 'm', '3'), UN('g', 'g'), UN('kg', 'kg'), UN('mL', 'mL'), UN('L', 'L'), UN('개', '개'), UN('명', '명'), UN('원', '원'), UN('배', '배'), UN('점', '점'), UN('번', '번'), UN('시간', '시간'), UN('분', '분'), UN('초', '초')];
 const DEG = K('°', ['ins', '^{\\circ}']);
 
 // props: level 1~3 · setLevel · pen(손글씨 중: 숫자·지우기는 손글씨판에 있음) · onAct(act) · onKey('back'|'clear'|'next'|'left'|'right'|'ko')

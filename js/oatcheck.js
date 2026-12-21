@@ -218,7 +218,14 @@ export function precheck(sheet, q0, inputs, rng = null, neutral = false) {
     const cur = (q0 || {})[it.key] || {};
     if (cur.st === 'ok' || cur.st === 'lock' || cur.st === 'chk') continue;
     const inp = inputs[it.key] || [];
-    if (it.parts.some((p, i) => { if (!p.cells || !Array.isArray(inp[i])) return false; const st = p.more ? inp[i].map((v) => fillOf(neutral, p.cells[0].kind, v)).filter(Boolean) : p.cells.map((m, c) => fillOf(neutral, m.kind, inp[i][c])); return st.some(Boolean) && st.some((x) => x !== 'full'); })) { out.part.push(it); continue; }
+    const pSts = it.parts.map((p, i) => {
+      if (p.hold || !p.cells) return null;
+      const arr = Array.isArray(inp[i]) ? inp[i] : [inp[i]];
+      const st = p.more ? arr.map((v) => fillOf(neutral, p.cells[0].kind, v)).filter(Boolean) : p.cells.map((m, c) => fillOf(neutral, m.kind, arr[c]));
+      if (!st.some(Boolean)) return '';
+      return st.every((x) => x === 'full') ? 'full' : 'part';
+    }).filter((x) => x !== null);
+    if (pSts.some(Boolean) && pSts.some((x) => x !== 'full')) { out.part.push(it); continue; }
     if (judge(it.ans, inp).st === 'fmt') out.fmt.push(it);
   }
   return out;

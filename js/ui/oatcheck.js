@@ -11,7 +11,7 @@ import { MathCell, MathKb, loadMath, mathReady, mathAct } from './mathcell.js';
 import { plainToLatex } from '../mathconv.js';
 
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8))}` : '');
-const SYMS = ['-', '(', ')', '/', '와', '<', '>', '=', '≤', '≥', '²', '³', 'π', '√', '∠', '°', '±'];
+const SYMS = ['-', '(', ')', '/', '와', '<', '>', '=', '≤', '≥', '²', '³', 'π', '√', '∠', '°', '%', '±'];
 const ST_UI = {
   ok: { c: '#15803D', bg: '#F0FDF4', t: '맞음' },
   bad: { c: '#BE123C', bg: '#FFF1F2', t: '다시' },
