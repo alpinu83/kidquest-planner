@@ -474,8 +474,10 @@ function SettingsAdmin({ kids }) {
           ${M.kidLock(k) ? html`<span class="badge good">🔒 비밀번호 있음</span><button class="btn sm" onClick=${() => { if (confirm(`${k.profile.name}의 비밀번호를 지울까요? (잊어버렸을 때) 아이가 다시 정할 수 있어요.`)) { M.clearKidPin(k.id); toast(`${k.profile.name} 비밀번호를 지웠어요`, 'Locked'); } }}>초기화</button>` : html`<span class="badge">비밀번호 없음</span>`}</div>`)}
         <div class="label" style="margin-top:10px">펫 월드 하루 이용 시간 <span class="tiny muted">· 다 쓰면 그날은 펫 월드가 잠겨요</span></div>
         ${kids.map((k) => html`<${WorldLimitRow} key=${'wl' + k.id} kid=${k} />`)}
-        <div class="label" style="margin-top:10px">수학·구몬 먼저! <span class="tiny muted">· 이번 주(월~오늘) 수학 숙제와 구몬을 다 해야 펫 간식·펫 월드를 쓸 수 있어요. 주말에도 주중에 밀린 게 있으면 잠겨요 (영단어 아레나는 항상 열림)</span></div>
+        <div class="label" style="margin-top:10px">수학·구몬 먼저! <span class="tiny muted">· 평일은 오늘, 주말은 이번 주 수학·구몬을 다 해야 먹이 상점과 펫 월드가 열려요 (영단어 아레나는 항상 열림)</span></div>
         ${kids.map((k) => html`<${MathGateRow} key=${'mg' + k.id} kid=${k} />`)}
+        <div class="label" style="margin-top:10px">공부 집중 모드 <span class="tiny muted">· 숙제 타이머를 켜면 전체화면 집중 화면으로 바뀌고, 중간에 안 나가고 2분 이상 공부하면 펫 XP 보너스를 줘요</span></div>
+        ${kids.map((k) => html`<${FocusSettingRow} key=${'fc' + k.id} kid=${k} />`)}
         ${kids.filter((k) => k.limits && k.limits.mathRollover).map((k) => html`<${RolloverRow} key=${'ro' + k.id} kid=${k} />`)}
         <hr class="sep" />
         <div class="row wrap">
@@ -667,6 +669,21 @@ function MathGateRow({ kid }) {
     ${on && g.locked && !passed && html`<button class="btn sm" onClick=${() => { db.set(`kids/${kid.id}/limits/mathPass`, day); toast(`${kid.profile.name}: 오늘만 펫 간식·펫 월드를 열어 줬어요`, 'Wrapped gift'); }}>오늘만 풀어 주기</button>`}
     ${passed && html`<button class="btn sm" onClick=${() => db.set(`kids/${kid.id}/limits/mathPass`, null)}>다시 잠그기</button>`}
     <div class="tiny muted" style="flex-basis:100%">${!on ? '꺼짐' : g.total === 0 && !g.oat ? `${g.weekend ? '이번 주' : '오늘'} 수학·구몬 없음 · 열림` : g.locked ? (passed ? `오늘만 허용 중 · ${M.gateText(g)} 남음` : `잠김 · ${g.weekend ? '이번 주' : '오늘'} ${M.gateText(g)} 남음${g.left.length ? ' · ' + g.left.map((t) => M.gateLabel(t)).slice(0, 3).join(', ') : ''}`) : `${g.weekend ? '이번 주' : '오늘'} 수학·구몬${g.weekend ? '·오답' : ''} 모두 완료 · 열림`}</div>
+  </div>`;
+}
+function FocusSettingRow({ kid }) {
+  const on = M.focusModeOn(kid);
+  const [xp, setXp] = useState(String(M.focusBonusXp(kid)));
+  return html`<div class="list-row" style="flex-wrap:wrap">
+    <b style="min-width:64px">${kid.profile.name}</b>
+    <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/focusMode`, e.target.checked)} />켜기</label>
+    <span class="grow"></span>
+    <div class="row" style="gap:6px">
+      <span class="tiny muted">보너스</span>
+      <input class="input" type="number" min="0" max="50" inputmode="numeric" style="width:72px;height:36px" value=${xp} onInput=${(e) => setXp(e.target.value.replace(/[^0-9]/g, ''))} />
+      <span class="small">XP</span>
+      <button class="btn sm" onClick=${() => { const n = Math.min(50, Math.max(0, parseInt(xp, 10) || 0)); setXp(String(n)); db.set(`kids/${kid.id}/limits/focusXp`, n); toast(`${kid.profile.name} 집중 보너스를 +${n} XP로 저장했어요`, 'Sparkles'); }}>저장</button>
+    </div>
   </div>`;
 }
 function WorldLimitRow({ kid }) {

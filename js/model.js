@@ -576,6 +576,43 @@ export function runningTimer(kid) {
 function stopUpdates(kidId, date, id, tm) {
   return { [`kids/${kidId}/timers/${date}/${id}/total`]: timerElapsed(tm), [`kids/${kidId}/timers/${date}/${id}/startedAt`]: null, [`kids/${kidId}/timers/${date}/${id}/stoppedAt`]: Date.now() };
 }
+export const FOCUS_BONUS_XP = 10;
+export const focusModeOn = (kid) => ((kid && kid.limits) || {}).focusMode !== false;
+export function focusBonusXp(kid) {
+  const v = ((kid && kid.limits) || {}).focusXp;
+  return v === undefined || v === null || v === '' ? FOCUS_BONUS_XP : Math.max(0, Math.min(50, Number(v) || 0));
+}
+export function focusBonusEarned(kid, date, taskId) {
+  const id = `focus_${date.replace(/-/g, '')}_${taskId}`;
+  return !!((kid && kid.ledger) || {})[id];
+}
+export function awardFocusXp(kidId, date, taskId, title) {
+  const kid = getKid(kidId);
+  if (!kid) return { ok: false, reason: 'no_kid' };
+  const xpAmt = focusBonusXp(kid);
+  if (xpAmt <= 0) return { ok: false, reason: 'disabled' };
+  const id = `focus_${date.replace(/-/g, '')}_${taskId}`;
+  if ((kid.ledger || {})[id]) return { ok: false, reason: 'already' };
+  const pet = activePet(kid);
+  if (!pet) return { ok: false, reason: 'no_pet' };
+  if (pet.xp >= MAX_PET_XP) return { ok: false, reason: 'legend' };
+  const gain = Math.min(xpAmt, MAX_PET_XP - pet.xp);
+  if (gain <= 0) return { ok: false, reason: 'legend' };
+  const prevStage = pet.stage;
+  const nextXp = pet.xp + gain;
+  const nextStage = stageForXp(nextXp).stage;
+  const updates = {
+    [`kids/${kidId}/ledger/${id}`]: { id, ts: Date.now(), date, kind: 'focus', talents: 0, petId: pet.id, petXp: gain, reason: `[집중 보너스] ${title || '공부 집중'}` }
+  };
+  if (nextXp >= MAX_PET_XP) updates[`kids/${kidId}/pets/${pet.id}/legendAt`] = Date.now();
+  db.multi(updates);
+  return { ok: true, gain, prevStage, nextStage, evolved: nextStage > prevStage, legendary: nextXp >= MAX_PET_XP, pet };
+}
+export function breakFocus(kidId, date, taskId) {
+  const tm = timerOf(getKid(kidId), date, taskId);
+  if (!tm) return;
+  db.set(`kids/${kidId}/timers/${date}/${taskId}/focusBroken`, true);
+}
 export function startTimer(kidId, date, task) {
   const kid = getKid(kidId);
   const upd = {};
@@ -584,7 +621,7 @@ export function startTimer(kidId, date, task) {
   let paused = null;
   if (run && !(run.date === date && run.id === task.id)) { Object.assign(upd, stopUpdates(kidId, run.date, run.id, run.tm)); paused = run.tm.title || null; }
   const cur = timerOf(kid, date, task.id) || {};
-  upd[`kids/${kidId}/timers/${date}/${task.id}`] = { total: Number(cur.total) || 0, startedAt: Date.now(), title: task.title, subject: task.subject || '', sessions: (cur.sessions || 0) + 1 };
+  upd[`kids/${kidId}/timers/${date}/${task.id}`] = { total: Number(cur.total) || 0, startedAt: Date.now(), title: task.title, subject: task.subject || '', sessions: (cur.sessions || 0) + 1, focusBroken: !!cur.focusBroken };
   db.multi(upd);
   return { paused };
 }
