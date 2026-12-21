@@ -874,7 +874,7 @@ math-field.kq-mf:focus, math-field.kq-mf:focus-within { outline: none; border-co
 
 /* 먹이 상점 잠금 & 공부 집중 모드 (v2.24.0) */
 .shop-lock { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 28px 16px; border-radius: 16px; background: var(--surface-2); }
-.focus-ov { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 20px; background: linear-gradient(160deg, #F8FAFC, #EEF2FF); transition: background .5s ease, color .5s ease; }
+.focus-ov { position: fixed; inset: 0; z-index: 150; display: flex; align-items: center; justify-content: center; padding: 20px; background: linear-gradient(160deg, #F8FAFC, #EEF2FF); transition: background .5s ease, color .5s ease; }
 .focus-card { width: 100%; max-width: 440px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; padding: 26px 22px; border-radius: 28px; background: rgba(255, 255, 255, .92); border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(15, 23, 42, .10); transition: background .5s ease, border-color .5s ease, box-shadow .5s ease; }
 .focus-top { display: flex; align-items: center; gap: 8px; }
 .focus-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; background: #EEF2FF; color: #4338CA; font-size: 12.5px; font-weight: 800; }
@@ -901,7 +901,7 @@ math-field.kq-mf:focus, math-field.kq-mf:focus-within { outline: none; border-co
 .focus-ov.dim .focus-pet-msg { color: #94A3B8; }
 .focus-ov.dim .focus-bonus, .focus-ov.dim .focus-actions { opacity: .22; pointer-events: none; }
 .focus-ov.dim .focus-hint { color: #64748B; }
-.focus-fab { position: fixed; right: 16px; bottom: 80px; z-index: 600; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; background: #1E1B4B; color: #fff; font-size: 13.5px; font-weight: 800; box-shadow: 0 8px 24px rgba(15, 23, 42, .28); }
+.focus-fab { position: fixed; right: 16px; bottom: 80px; z-index: 90; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; background: #1E1B4B; color: #fff; font-size: 13.5px; font-weight: 800; box-shadow: 0 8px 24px rgba(15, 23, 42, .28); }
 .focus-fab:active { transform: scale(.96); }
 @media (min-width: 701px) { .focus-fab { bottom: 20px; } }
 

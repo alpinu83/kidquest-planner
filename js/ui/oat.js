@@ -29,23 +29,27 @@ export function OatCapture({ kid, date, task, onDone, onClose }) {
   const shots = ids.length;
   const b = O.bookInfo(task);
   async function onFile(e) {
-    const files = Array.from((e.target.files) || []);
-    e.target.value = '';
+    const input = e.target;
+    const files = Array.from((input && input.files) || []);
     if (!files.length) return;
     setBusy(true);
     try {
       for (const f of files) {
-        const url = await compressImage(f, 2000, 0.72);
+        let url = await compressImage(f, 1800, 0.72);
+        if (url.length > 650000) url = await compressImage(f, 1600, 0.58);
+        if (url.length > 650000) url = await compressImage(f, 1300, 0.5);
         const pid = await O.savePage(kid.id, date, task, url, kid.id);
         setLocal((m) => ({ ...m, [pid]: url }));
         setIds((a) => [...a, pid]);
         if (files.length === 1) setBig(pid);
       }
       sfx('good');
-    } catch (_) {
-      toast('사진을 저장하지 못했어요. 인터넷 연결을 확인하고 다시 찍어 주세요', 'Thinking face', 3200);
+    } catch (err) {
+      toast(`사진을 저장하지 못했어요${err && err.message ? ` (${err.message})` : ''}. 다시 시도해 주세요`, 'Thinking face', 3600);
+    } finally {
+      try { input.value = ''; } catch (_) {}
+      setBusy(false);
     }
-    setBusy(false);
   }
   async function remove(pid) {
     setBusy(true);
@@ -79,11 +83,11 @@ export function OatCapture({ kid, date, task, onDone, onClose }) {
         </button>`)}
       </div>` : ''}
       <label class=${'btn primary lg block' + (busy ? ' disabled' : '')} style="cursor:pointer">
-        <${Icon} name="camera" size=${20} />${busy ? '저장 중…' : shots ? '한 장 더 찍기' : '사진 찍기'}
-        <input type="file" accept="image/*" capture="environment" class="sr" disabled=${busy} onChange=${onFile} />
+        <${Icon} name="camera" size=${20} />${busy ? '저장 중…' : shots ? '한 장 더 찍기' : '사진 찍기 · 고르기'}
+        <input type="file" accept="image/*" class="sr" disabled=${busy} onChange=${onFile} />
       </label>
       <div class="row between"><span class="small">${shots ? `찍은 사진 ${shots}장 · 눌러서 크게 보기` : '아직 찍은 사진이 없어요'}</span>
-        <label class="small muted" style="cursor:pointer;text-decoration:underline">앨범에서 고르기<input type="file" accept="image/*" multiple class="sr" disabled=${busy} onChange=${onFile} /></label></div>
+        <label class="small muted" style="cursor:pointer;text-decoration:underline">여러 장 고르기<input type="file" accept="image/*" multiple class="sr" disabled=${busy} onChange=${onFile} /></label></div>
       <button class="btn lg block" disabled=${busy || !shots} onClick=${onDone}><${Icon} name="timer" size=${18} />다 찍었어요, 타이머 시작</button>
       <button class="btn sm" style="align-self:center;opacity:.75" disabled=${busy} onClick=${() => { O.skipPhoto(kid.id, date, task); onDone(); }}>사진 없이 시작 (부모님께 표시돼요)</button>
     </div>
