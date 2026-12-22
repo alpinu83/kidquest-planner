@@ -326,11 +326,21 @@ export function checksOf(kid) {
   for (const [d, m] of Object.entries(((kid && kid.oat) || {}).checks || {})) for (const [tid, c] of Object.entries(m || {})) if (c) out.push({ ...c, date: d, taskId: tid });
   return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0)));
 }
-// 아빠가 볼 것: 입력 안 함, 다시 풀었음, 통과했지만 아빠 확인 문제(모양·5번 틀림·그림/풀이)가 남은 것
-export const needsParent = (c) => c.status === 'skip' || c.status === 'redo' || (c.status === 'pass' && !c.ack && c.cnt && (c.cnt.chk || c.cnt.lock || c.cnt.hold));
+// 아빠가 볼 것: 입력 안 함, 다시 풀었음, 통과했지만 아빠 확인 문제·안 푼 문제가 남은 것
+export const needsParent = (c) => c.status === 'skip' || c.status === 'redo' || (c.status === 'pass' && !c.ack && c.cnt && (c.cnt.chk || c.cnt.lock || c.cnt.hold || c.cnt.todo));
 export const parentList = (kid) => checksOf(kid).filter(needsParent);
 export function parentAck(kidId, date, taskId) {
   db.multi({ [`${base(kidId, date, taskId)}/ack`]: Date.now() });
+}
+export function parentReopen(kidId, date, taskId) {
+  const ledgerId = `task_${date.replace(/-/g, '')}_${taskId}`;
+  db.multi({
+    [`${base(kidId, date, taskId)}/status`]: 'open',
+    [`${base(kidId, date, taskId)}/ack`]: null,
+    [`kids/${kidId}/tasks/${date}/${taskId}/done`]: false,
+    [`kids/${kidId}/tasks/${date}/${taskId}/doneAt`]: null,
+    [`kids/${kidId}/ledger/${ledgerId}`]: null
+  });
 }
 // 아빠가 틀린 번호를 표시했는데 아직 다시 안 풀었으면 수학 잠금 유지
 export const blocksGate = (kid, date, taskId) => { const c = checkOf(kid, date, taskId); return !!c && c.status === 'fix'; };

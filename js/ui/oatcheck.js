@@ -33,6 +33,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   const [rng, setRng] = useState(() => OC.fixRng(sheet, saved.rng, OC.shareRng(kid, task, sheet)));
   const [busy, setBusy] = useState(false);
   const [reopen, setReopen] = useState({}); // ✗를 눌러 다시 적는 문제
+  const [todoConfirm, setTodoConfirm] = useState(null); // 안 푼 문제 남은 채 완료 누를 때 확인 팝업
   const focus = useRef(null); // { key, i, el }
   const box = useRef(null);
   const [fk, setFk] = useState('');
@@ -318,13 +319,17 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
       <button class="btn sm" style=${'height:40px;min-width:72px;font-size:17px;' + (m === 'bad' ? 'background:#BE123C;color:#fff;border-color:#BE123C' : 'color:#BE123C')} onClick=${() => set('bad')}>✗ 틀림</button>
     </div>`; };
   const holdTag = (it) => { const c = q[it.key] || {}; return c.st ? html`<span class="tiny bold" style=${`white-space:nowrap;color:${(ST_UI[c.st] || {}).c || 'var(--muted)'}`}>${c.st === 'ok' ? '✓ 맞음' : c.st === 'bad' ? '틀림 · 다시 풀기' : '아빠 확인'}</span>` : ''; };
-  function finish() {
-    // 적어 놓고 채점 안 한 답이 있으면 먼저 채점 · 안 푼 문제가 있으면 한 번 더 묻기
-    const pend = sheet.blocks.flatMap((b) => shown(b)).filter((it) => !it.hold && !((q[it.key] || {}).st === 'ok' || (q[it.key] || {}).st === 'lock' || (q[it.key] || {}).st === 'chk') && (inp[it.key] || []).some(filled) && JSON.stringify(inp[it.key]) !== JSON.stringify((q[it.key] || {}).i));
-    if (pend.length) { sfx('bad'); return toast(`적어 놓은 답을 먼저 채점해요: ${pend.map(OC.nm).join(', ')}`, 'Thinking face', 3200); }
-    if (s.todo && !confirm(`아직 안 적은 문제가 ${s.todo}개 있어요. 오늘 안 푼 문제가 맞으면 완료해요.`)) return;
+  function doFinish() {
     const r = OC.passCheck(kid.id, date, task, sheet, q, rng);
     onPass(r);
+  }
+  function finish() {
+    // 적어 놓고 채점 안 한 답이 있으면 먼저 채점 · 안 푼 문제가 있으면 번호 목록과 함께 확인 팝업
+    const pend = sheet.blocks.flatMap((b) => shown(b)).filter((it) => !it.hold && !((q[it.key] || {}).st === 'ok' || (q[it.key] || {}).st === 'lock' || (q[it.key] || {}).st === 'chk') && (inp[it.key] || []).some(filled) && JSON.stringify(inp[it.key]) !== JSON.stringify((q[it.key] || {}).i));
+    if (pend.length) { sfx('bad'); return toast(`적어 놓은 답을 먼저 채점해요: ${pend.map(OC.nm).join(', ')}`, 'Thinking face', 3200); }
+    const todoList = sheet.blocks.flatMap((b) => shown(b)).filter((it) => !it.hold && !((q[it.key] || {}).n));
+    if (todoList.length) { sfx('bad'); vibrate(25); setTodoConfirm(todoList); return; }
+    doFinish();
   }
   const box1 = (it, i, c, m, s, done, ph = '', w = '100%') => { const k = `${it.key}|${i}|${c}|${s}`; return html`<input class="input" data-k=${k} data-kind=${m.kind} data-ko=${m.ko ? '1' : '0'} data-al=${m.al ? '1' : '0'} inputmode=${pen ? 'none' : m.kind === 'text' ? 'text' : 'numeric'} placeholder=${done ? '' : ph}
       style=${`height:${m.kind === 'text' ? 46 : 42}px;padding:0 6px;font-size:21px;width:${w};min-width:0;text-align:${m.kind === 'text' ? 'left' : 'center'}` + (pen && fk === k && !done ? ';outline:3px solid #60A5FA;outline-offset:1px' : '')} disabled=${done} autocomplete="off" autocapitalize="off" spellcheck="false"
@@ -447,12 +452,24 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
           ${!graded && !dad && html`<button class="btn sm" style="opacity:.8" onClick=${() => { if (confirm('답을 입력하지 않고 완료할까요? 아빠가 채점해요.')) onSkip(); }}>답 입력 안 하고 완료 (아빠가 채점)</button>`}
           ${/* 한 번 채점한 뒤에는 늘 '부분 채점': 새로 적은 답과 ✗로 다시 연 답만 채점 (잠긴 틀린 문제는 빼고) */ ''}
           ${dad ? html`${s.pass && !s.bad && html`<button class="btn" onClick=${finish}><${Icon} name="check" size=${18} />숙제 완료!</button>`}<button class="btn primary lg" onClick=${saveDad}><${Icon} name="circle-check" size=${20} />아빠 채점 저장</button>`
-            : s.pass && !s.bad ? html`<button class="btn" disabled=${busy} onClick=${grade}>부분 채점</button><button class="btn primary lg" onClick=${finish}><${Icon} name="check" size=${20} />숙제 완료!</button>`
+            : s.pass && !s.bad ? (s.todo > 0
+              ? html`<button class="btn" onClick=${finish}><${Icon} name="check" size=${18} />숙제 완료</button><button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />부분 채점</button>`
+              : html`<button class="btn" disabled=${busy} onClick=${grade}>부분 채점</button><button class="btn primary lg" onClick=${finish}><${Icon} name="check" size=${20} />숙제 완료!</button>`)
             : graded ? html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />부분 채점</button>`
             : html`<button class="btn primary lg" disabled=${busy} onClick=${grade}><${Icon} name="circle-check" size=${20} />채점</button>`}
         </div>
       </div>
     </div>
+    ${todoConfirm && html`<${Modal} title="아직 안 푼 문제가 있어요!" icon="Warning" onClose=${() => setTodoConfirm(null)}>
+      <div class="stack" style="gap:12px">
+        <div class="tip" style="background:#FFFBEB"><${Emo} name="Eyes" size=${24} /><div>아직 답을 안 적은 문제가 <b>${todoConfirm.length}개</b> 남아 있어요. 정말 이대로 숙제를 끝낼까요?</div></div>
+        <div class="small" style="padding:10px 12px;border-radius:12px;background:var(--surface-2);line-height:1.6"><b>안 푼 문제:</b> ${todoConfirm.map(OC.nm).join(', ')}</div>
+        <div class="row wrap" style="gap:8px;justify-content:flex-end">
+          <button class="btn" style="color:#B45309" onClick=${() => { setTodoConfirm(null); doFinish(); }}>그래도 숙제 완료</button>
+          <button class="btn primary lg grow" onClick=${() => { const first = todoConfirm[0]; setTodoConfirm(null); if (first) jump(first); }}>돌아가서 마저 풀기</button>
+        </div>
+      </div>
+    <//>`}
   <//>`;
 }
 
@@ -531,7 +548,10 @@ function CheckCard({ kid, c }) {
           <button class="btn" style="color:#BE123C" onClick=${() => { if (!fix.trim()) return toast('틀린 번호를 적어 주세요', 'Thinking face'); OC.parentFix(kid.id, c.date, c.taskId, fix); toast('아이에게 다시 풀기로 보냈어요', 'Memo'); }}><${Icon} name="x" size=${16} />다시 풀게 하기</button>
           <button class="btn primary" onClick=${() => { OC.parentClose(kid.id, c.date, c.taskId); sfx('good'); toast('확인 완료', 'Party popper'); }}><${Icon} name="check" size=${16} />${c.status === 'redo' ? '확인 완료' : '다 맞았어요'}</button>
         </div></div>`
-      : html`<div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn sm primary" onClick=${() => { OC.parentAck(kid.id, c.date, c.taskId); toast('확인했어요', 'Memo'); }}><${Icon} name="check" size=${16} />확인했어요</button></div>`}
+      : html`<div class="row wrap" style="gap:6px;justify-content:flex-end;margin-top:8px">
+          <button class="btn sm" style="color:#B45309;border-color:#F59E0B66" onClick=${() => { if (confirm(`${md(c.date)} ${c.title} 완료를 취소하고 다시 채점할 수 있게 열까요? (이미 맞은 답은 그대로 남아요)`)) { OC.parentReopen(kid.id, c.date, c.taskId); toast('완료를 취소하고 다시 채점할 수 있게 열었어요', 'Memo'); } }}><${Icon} name="rotate-ccw" size=${15} />완료 취소 · 다시 채점</button>
+          <button class="btn sm primary" onClick=${() => { OC.parentAck(kid.id, c.date, c.taskId); toast('확인했어요', 'Memo'); }}><${Icon} name="check" size=${16} />확인했어요</button>
+        </div>`}
   </div>`;
 }
 
