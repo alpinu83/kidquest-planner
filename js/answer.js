@@ -15,7 +15,12 @@ const koSpace = (s) => String(s).replace(/([A-Za-z²³°℃%)])(?=[가-힣])/g, 
 // 답에서 앞머리 정리
 const stripHead = (s) => String(s || '').trim()
   .replace(/^\((?:위|아래|왼쪽|오른쪽|앞|뒤)[^)]{0,6}부터\)\s*/, '')
-  .replace(/^약\s*/, '');
+  .replace(/^약\s*/, '')
+  // 손글씨·수식 칸이 기호를 LaTeX 글자로 넘기는 경우 (ad/c\lebd/c → ad/c≤bd/c)
+  .replace(/\\(?:leqslant|leq|le)/g, '≤').replace(/\\(?:geqslant|geq|ge)/g, '≥').replace(/\\(?:neq|ne)/g, '≠')
+  .replace(/\\times/g, '×').replace(/\\div/g, '÷').replace(/\\pm/g, '±').replace(/\\pi/g, 'π').replace(/\\%/g, '%').replace(/\^\{\\circ\}/g, '°').replace(/\\(?:left|right)(?=[()|[\]])/g, '')
+  // 'a>0일때:' ↔ 'a>0일 때' (붙여 쓰기·쌍점)
+  .replace(/일\s*때\s*[:：]?\s*/g, '일 때 ').trim();
 
 // 부모 확인으로 넘길 답 (이유를 돌려줌, 아니면 '')
 export function holdWhy(ans) {
@@ -309,6 +314,11 @@ export function judgeOne(ans, input, order = '') {
   if ((rs.includes('ok') || rs.includes('chk')) && !unitsOk(ans, raw)) return 'bad';
   if (rs.includes('ok')) return 'ok';
   if (rs.includes('chk')) return 'chk';
+  // 한글 문장 답(쉼표 없음): 띄어쓰기와 끝의 '이다' ↔ '다'는 같게 봄 (해는 모든 수이다 ↔ 해는 모든수다)
+  if (/[가-힣]{2,}/.test(String(ans)) && !/[,，、]/.test(String(ans))) {
+    const ks = (x) => canon(x).replace(/,/g, '').replace(/이다$/, '다');
+    if (ks(ans) && ks(ans) === ks(raw)) return 'ok';
+  }
   // 대분수를 붙여 쓴 실수(11/4 → 1 1/4)는 틀림으로 세지 않고 다시 쓰게 함
   if (/\d\s*(?:와|과|\s)\s*\d+\s*\/\s*\d+/.test(String(ans)) && /(^|[\s,])\d{2,}\s*\/\s*\d+/.test(raw)) {
     const fixes = new Set();
