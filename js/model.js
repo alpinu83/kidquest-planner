@@ -353,6 +353,15 @@ export function postponeTask(kidId, date, task) {
     [`kids/${kidId}/tasks/${date}/${task.id}`]: task.virtual ? { id: task.id, deleted: true } : null
   });
 }
+export function pullTask(kidId, date, task) {
+  const prev = addDays(date, -1);
+  const { virtual, ...rest } = task;
+  const id = uid('t');
+  db.multi({
+    [`kids/${kidId}/tasks/${prev}/${id}`]: { ...rest, id, title: String(rest.title || '').replace(/^\[이월\]\s*/, ''), done: false, source: 'manual', order: 2 },
+    [`kids/${kidId}/tasks/${date}/${task.id}`]: task.virtual ? { id: task.id, deleted: true } : null
+  });
+}
 
 // ---------- 창의 미션 ----------
 export function creativePicks(kid, date) {
