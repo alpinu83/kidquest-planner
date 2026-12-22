@@ -17,8 +17,10 @@ const stripHead = (s) => String(s || '').trim()
   .replace(/^\((?:위|아래|왼쪽|오른쪽|앞|뒤)[^)]{0,6}부터\)\s*/, '')
   .replace(/^약\s*/, '')
   // 손글씨·수식 칸이 기호를 LaTeX 글자로 넘기는 경우 (ad/c\lebd/c → ad/c≤bd/c)
+  // \left( \right)는 먼저 지움 (\le 바꾸기가 먼저면 "\left(" → "≤ft(", 12/22 메인PC)
+  .replace(/\\(?:left|right)(?=[()|[\]])/g, '')
   .replace(/\\(?:leqslant|leq|le)/g, '≤').replace(/\\(?:geqslant|geq|ge)/g, '≥').replace(/\\(?:neq|ne)/g, '≠')
-  .replace(/\\times/g, '×').replace(/\\div/g, '÷').replace(/\\pm/g, '±').replace(/\\pi/g, 'π').replace(/\\%/g, '%').replace(/\^\{\\circ\}/g, '°').replace(/\\(?:left|right)(?=[()|[\]])/g, '')
+  .replace(/\\times/g, '×').replace(/\\div/g, '÷').replace(/\\pm/g, '±').replace(/\\pi/g, 'π').replace(/\\%/g, '%').replace(/\^\{\\circ\}/g, '°')
   // 'a>0일때:' ↔ 'a>0일 때' (붙여 쓰기·쌍점)
   .replace(/일\s*때\s*[:：]?\s*/g, '일 때 ').trim();
 
