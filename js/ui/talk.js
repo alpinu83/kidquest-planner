@@ -5,8 +5,8 @@ import { E, hhmm, DAY_NAMES, sfx } from '../util.js';
 
 const STICKERS = ['Red heart', 'Smiling face with hearts', 'Party popper', 'Hundred points', 'Trophy', 'Thinking face', 'Sleeping face', 'Sparkles', 'Glowing star', 'Hot beverage', 'Books', 'Soccer ball'];
 
-export function Avatar({ id, size = 40, ring = false }) {
-  const m = memberInfo(id);
+export function Avatar({ id, size = 40, ring = false, info = null }) {
+  const m = info || memberInfo(id);
   return html`<span class="avatar" style=${`width:${size}px;height:${size}px;background:${m.soft || '#F1F5F9'};${ring ? `box-shadow:0 0 0 2px #fff,0 0 0 4px ${m.color}` : ''}`} title=${m.name}>
     <img src=${m.img} alt="" />
   </span>`;
@@ -17,20 +17,63 @@ function dateHeader(ts) {
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${DAY_NAMES[d.getDay()]}요일`;
 }
 
+function TalkInput({ me, color }) {
+  const inputRef = useRef(null);
+  const [text, setText] = useState('');
+  const [stickers, setStickers] = useState(false);
+
+  function send() {
+    const v = text.trim();
+    if (!v) return;
+    sendTalk(me, { text: v.slice(0, 1000) });
+    setText('');
+    sfx('tap');
+    if (inputRef.current) { inputRef.current.style.height = ''; inputRef.current.focus(); }
+  }
+  function sendSticker(s) {
+    sendTalk(me, { sticker: s });
+    setStickers(false);
+    sfx('good');
+  }
+  function onKey(e) {
+    if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중 Enter 무시
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+  }
+  function autoGrow(e) {
+    const el = e.target;
+    setText(el.value);
+    if (!el.value) { if (el.style.height) el.style.height = ''; return; }
+    el.style.height = 'auto';
+    const next = Math.min(120, el.scrollHeight) + 'px';
+    if (el.style.height !== next) el.style.height = next;
+  }
+
+  return html`
+    ${stickers && html`<div class="talk-stickers">${STICKERS.map((s) => html`<button key=${s} onClick=${() => sendSticker(s)}><img src=${E(s)} alt="" /></button>`)}</div>`}
+    <div class="talk-input">
+      <button class=${'icon-btn' + (stickers ? ' on' : '')} aria-label="스티커" onClick=${() => setStickers(!stickers)}><${Icon} name="smile" size=${22} /></button>
+      <textarea ref=${inputRef} rows="1" class="textarea" placeholder="메시지 입력" value=${text} onInput=${autoGrow} onKeyDown=${onKey}></textarea>
+      <button class="btn primary" style=${`background:${color}`} disabled=${!text.trim()} onClick=${send} aria-label="보내기"><${Icon} name="send" size=${18} /></button>
+    </div>`;
+}
+
 export function TalkView({ me }) {
   useStore();
   const msgs = talkMsgs();
   const ids = memberIds();
   const listRef = useRef(null);
-  const inputRef = useRef(null);
-  const [text, setText] = useState('');
-  const [stickers, setStickers] = useState(false);
   const [away, setAway] = useState(false); // 예전 메시지 보는 중 (아래에서 멀리 올라감)
   const [newCount, setNewCount] = useState(0);
   const [help, setHelp] = useState(false);
   const lastTs = msgs.length ? msgs[msgs.length - 1].ts : 0;
   const lastBy = msgs.length ? msgs[msgs.length - 1].by : null;
   const first = useRef(true);
+
+  // 구성원 정보(펫 XP 계산 포함)는 메시지마다 다시 계산하지 않고 렌더당 1회만 계산
+  const byId = {};
+  for (const id of ids) byId[id] = memberInfo(id);
+  const infoOf = (id) => byId[id] || (byId[id] = memberInfo(id));
+  const meInfo = infoOf(me);
 
   const distFromBottom = () => { const el = listRef.current; return el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0; };
   function toBottom(smooth = true) {
@@ -58,57 +101,36 @@ export function TalkView({ me }) {
     return () => document.removeEventListener('visibilitychange', on);
   }, [me]);
 
-  function send() {
-    const v = text.trim();
-    if (!v) return;
-    sendTalk(me, { text: v.slice(0, 1000) });
-    setText('');
-    sfx('tap');
-    if (inputRef.current) { inputRef.current.style.height = ''; inputRef.current.focus(); }
-  }
-  function sendSticker(s) {
-    sendTalk(me, { sticker: s });
-    setStickers(false);
-    sfx('good');
-  }
-  function onKey(e) {
-    if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중 Enter 무시
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
-  }
-  function autoGrow(e) {
-    setText(e.target.value);
-    e.target.style.height = '';
-    e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px';
-  }
-
   const rows = [];
   let prev = null;
+  let prevDay = '';
   for (const m of msgs) {
     const day = new Date(m.ts).toDateString();
-    if (!prev || new Date(prev.ts).toDateString() !== day) rows.push(html`<div class="talk-day" key=${'d' + m.ts}><span>${dateHeader(m.ts)}</span></div>`);
+    if (!prev || prevDay !== day) rows.push(html`<div class="talk-day" key=${'d' + m.ts}><span>${dateHeader(m.ts)}</span></div>`);
     const mine = m.by === me;
-    const head = !prev || prev.by !== m.by || m.ts - prev.ts > 3 * 60000 || new Date(prev.ts).toDateString() !== day;
-    const who = memberInfo(m.by);
+    const head = !prev || prev.by !== m.by || m.ts - prev.ts > 3 * 60000 || prevDay !== day;
+    const who = infoOf(m.by);
     const unread = unreadReaders(m, ids);
     const meta = html`<div class="talk-meta">${unread > 0 && html`<b>${unread}</b>`}<span>${hhmm(m.ts)}</span></div>`;
     const body = m.sticker
       ? html`<img class="talk-sticker" src=${E(m.sticker)} alt="" />`
-      : html`<div class="talk-bubble" style=${mine ? `background:${memberInfo(me).color}` : ''}>${m.text}</div>`;
+      : html`<div class="talk-bubble" style=${mine ? `background:${meInfo.color}` : ''}>${m.text}</div>`;
     rows.push(html`<div key=${m.id} class=${'talk-row ' + (mine ? 'mine' : 'other') + (head ? ' head' : '')}>
-      ${!mine && html`<div class="talk-av">${head && html`<${Avatar} id=${m.by} size=${40} />`}</div>`}
+      ${!mine && html`<div class="talk-av">${head && html`<${Avatar} id=${m.by} info=${who} size=${40} />`}</div>`}
       <div class="talk-col">
         ${!mine && head && html`<div class="talk-name">${who.name}</div>`}
         <div class="talk-line">${mine && meta}${body}${!mine && meta}</div>
       </div>
     </div>`);
     prev = m;
+    prevDay = day;
   }
 
   return html`<div class="talk fade-in">
     <div class="talk-top">
-      <div class="talk-members">${ids.map((id) => html`<${Avatar} key=${id} id=${id} size=${30} ring=${id === me} />`)}</div>
-      <div class="grow"><b>우리 가족 톡</b><div class="tiny muted">${ids.map((id) => memberInfo(id).name).join(' · ')}</div></div>
-      <div class="tiny muted">나: <b style=${`color:${memberInfo(me).color}`}>${memberInfo(me).name}</b></div>
+      <div class="talk-members">${ids.map((id) => html`<${Avatar} key=${id} id=${id} info=${infoOf(id)} size=${30} ring=${id === me} />`)}</div>
+      <div class="grow"><b>우리 가족 톡</b><div class="tiny muted">${ids.map((id) => infoOf(id).name).join(' · ')}</div></div>
+      <div class="tiny muted">나: <b style=${`color:${meInfo.color}`}>${meInfo.name}</b></div>
       <button class="icon-btn sm" aria-label="알림 설정" title="알림 설정" onClick=${() => setHelp(true)}><${Icon} name="bell" size=${17} /></button>
     </div>
     ${help && html`<${NotifyHelp} me=${me} onClose=${() => setHelp(false)} />`}
@@ -117,12 +139,7 @@ export function TalkView({ me }) {
       ${rows}
     </div>
     ${(away || newCount > 0) && html`<button class=${'talk-down' + (newCount ? ' has-new' : '')} aria-label="최근 메시지로" onClick=${() => toBottom(true)}>${newCount ? html`<span>새 메시지 ${newCount}</span>` : ''}<${Icon} name="chevron-down" size=${22} stroke=${2.6} /></button>`}
-    ${stickers && html`<div class="talk-stickers">${STICKERS.map((s) => html`<button key=${s} onClick=${() => sendSticker(s)}><img src=${E(s)} alt="" /></button>`)}</div>`}
-    <div class="talk-input">
-      <button class=${'icon-btn' + (stickers ? ' on' : '')} aria-label="스티커" onClick=${() => setStickers(!stickers)}><${Icon} name="smile" size=${22} /></button>
-      <textarea ref=${inputRef} rows="1" class="textarea" placeholder="메시지 입력" value=${text} onInput=${autoGrow} onKeyDown=${onKey}></textarea>
-      <button class="btn primary" style=${`background:${memberInfo(me).color}`} disabled=${!text.trim()} onClick=${send} aria-label="보내기"><${Icon} name="send" size=${18} /></button>
-    </div>
+    <${TalkInput} me=${me} color=${meInfo.color} />
   </div>`;
 }
 
