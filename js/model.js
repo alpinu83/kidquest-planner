@@ -583,25 +583,56 @@ export function runningTimer(kid) {
   return null;
 }
 function stopUpdates(kidId, date, id, tm) {
-  return { [`kids/${kidId}/timers/${date}/${id}/total`]: timerElapsed(tm), [`kids/${kidId}/timers/${date}/${id}/startedAt`]: null, [`kids/${kidId}/timers/${date}/${id}/stoppedAt`]: Date.now() };
+  return {
+    [`kids/${kidId}/timers/${date}/${id}/total`]: timerElapsed(tm),
+    [`kids/${kidId}/timers/${date}/${id}/startedAt`]: null,
+    [`kids/${kidId}/timers/${date}/${id}/serverStart`]: null,
+    [`kids/${kidId}/timers/${date}/${id}/stoppedAt`]: Date.now()
+  };
 }
-export const FOCUS_BONUS_XP = 10;
+export const FOCUS_BONUS_XP = 20; // 숙제당 기본 최대 20 XP (보호자 설정 0~50)
+export const FOCUS_STEP_MIN = 5;  // 5분마다 +2 XP (5분 미만 0 XP)
+export const FOCUS_STEP_XP = 2;
+export const FOCUS_MIN_SEC = FOCUS_STEP_MIN * 60;
 export const focusModeOn = (kid) => ((kid && kid.limits) || {}).focusMode !== false;
 export function focusBonusXp(kid) {
   const v = ((kid && kid.limits) || {}).focusXp;
   return v === undefined || v === null || v === '' ? FOCUS_BONUS_XP : Math.max(0, Math.min(50, Number(v) || 0));
 }
+export function focusXpFor(sec, maxXp = FOCUS_BONUS_XP) {
+  const cap = Math.max(0, Math.min(50, Number(maxXp) || 0));
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  if (cap <= 0 || s < FOCUS_MIN_SEC) return 0;
+  return Math.min(cap, Math.floor(s / FOCUS_MIN_SEC) * FOCUS_STEP_XP);
+}
+// 서버 시간 기준 상한 적용: 기기 시계를 앞으로 돌려 XP를 부풀리는 조작 방지
+export function focusSafeElapsed(tm, now = Date.now()) {
+  if (!tm) return 0;
+  const base = Math.max(0, Number(tm.total) || 0);
+  if (!tm.startedAt) return base;
+  let cur = Math.min(3 * 3600, Math.max(0, Math.floor((now - tm.startedAt) / 1000)));
+  if (typeof tm.serverStart === 'number' && tm.serverStart > 0) {
+    const srv = Math.max(0, Math.floor((db.serverNow() - tm.serverStart) / 1000)) + 15;
+    cur = Math.min(cur, srv);
+  }
+  return base + cur;
+}
 export function focusBonusEarned(kid, date, taskId) {
   const id = `focus_${date.replace(/-/g, '')}_${taskId}`;
   return !!((kid && kid.ledger) || {})[id];
 }
-export function awardFocusXp(kidId, date, taskId, title) {
+export function awardFocusXp(kidId, date, taskId, title, elapsedSec = null) {
   const kid = getKid(kidId);
   if (!kid) return { ok: false, reason: 'no_kid' };
-  const xpAmt = focusBonusXp(kid);
-  if (xpAmt <= 0) return { ok: false, reason: 'disabled' };
+  const maxXp = focusBonusXp(kid);
+  if (maxXp <= 0) return { ok: false, reason: 'disabled' };
   const id = `focus_${date.replace(/-/g, '')}_${taskId}`;
   if ((kid.ledger || {})[id]) return { ok: false, reason: 'already' };
+  const tm = timerOf(kid, date, taskId);
+  const safeSec = focusSafeElapsed(tm);
+  const useSec = Number.isFinite(elapsedSec) ? Math.min(Math.max(0, Math.floor(elapsedSec)), safeSec || Math.max(0, Math.floor(elapsedSec))) : safeSec;
+  const xpAmt = focusXpFor(useSec, maxXp);
+  if (xpAmt <= 0) return { ok: false, reason: 'short' };
   const pet = activePet(kid);
   if (!pet) return { ok: false, reason: 'no_pet' };
   if (pet.xp >= MAX_PET_XP) return { ok: false, reason: 'legend' };
@@ -630,7 +661,7 @@ export function startTimer(kidId, date, task) {
   let paused = null;
   if (run && !(run.date === date && run.id === task.id)) { Object.assign(upd, stopUpdates(kidId, run.date, run.id, run.tm)); paused = run.tm.title || null; }
   const cur = timerOf(kid, date, task.id) || {};
-  upd[`kids/${kidId}/timers/${date}/${task.id}`] = { total: Number(cur.total) || 0, startedAt: Date.now(), title: task.title, subject: task.subject || '', sessions: (cur.sessions || 0) + 1, focusBroken: !!cur.focusBroken };
+  upd[`kids/${kidId}/timers/${date}/${task.id}`] = { total: Number(cur.total) || 0, startedAt: Date.now(), serverStart: { '.sv': 'timestamp' }, title: task.title, subject: task.subject || '', sessions: (cur.sessions || 0) + 1, focusBroken: !!cur.focusBroken };
   db.multi(upd);
   return { paused };
 }

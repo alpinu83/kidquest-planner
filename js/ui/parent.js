@@ -476,7 +476,7 @@ function SettingsAdmin({ kids }) {
         ${kids.map((k) => html`<${WorldLimitRow} key=${'wl' + k.id} kid=${k} />`)}
         <div class="label" style="margin-top:10px">수학·구몬 먼저! <span class="tiny muted">· 평일은 오늘, 주말은 이번 주 수학·구몬을 다 해야 먹이 상점과 펫 월드가 열려요 (영단어 아레나는 항상 열림)</span></div>
         ${kids.map((k) => html`<${MathGateRow} key=${'mg' + k.id} kid=${k} />`)}
-        <div class="label" style="margin-top:10px">공부 집중 모드 <span class="tiny muted">· 숙제 타이머를 켜면 전체화면 집중 화면으로 바뀌고, 중간에 안 나가고 2분 이상 공부하면 펫 XP 보너스를 줘요</span></div>
+        <div class="label" style="margin-top:10px">공부 집중 모드 <span class="tiny muted">· 타이머를 켜면 전체화면 집중 화면으로 바뀌고, 5분마다 펫 +2 XP를 줘요 (5분 미만 0 XP · 숙제당 1회)</span></div>
         ${kids.map((k) => html`<${FocusSettingRow} key=${'fc' + k.id} kid=${k} />`)}
         ${kids.filter((k) => k.limits && k.limits.mathRollover).map((k) => html`<${RolloverRow} key=${'ro' + k.id} kid=${k} />`)}
         <hr class="sep" />
@@ -679,10 +679,10 @@ function FocusSettingRow({ kid }) {
     <label class="row small"><input type="checkbox" checked=${on} onChange=${(e) => db.set(`kids/${kid.id}/limits/focusMode`, e.target.checked)} />켜기</label>
     <span class="grow"></span>
     <div class="row" style="gap:6px">
-      <span class="tiny muted">보너스</span>
+      <span class="tiny muted">집중 보너스 최대 XP</span>
       <input class="input" type="number" min="0" max="50" inputmode="numeric" style="width:72px;height:36px" value=${xp} onInput=${(e) => setXp(e.target.value.replace(/[^0-9]/g, ''))} />
       <span class="small">XP</span>
-      <button class="btn sm" onClick=${() => { const n = Math.min(50, Math.max(0, parseInt(xp, 10) || 0)); setXp(String(n)); db.set(`kids/${kid.id}/limits/focusXp`, n); toast(`${kid.profile.name} 집중 보너스를 +${n} XP로 저장했어요`, 'Sparkles'); }}>저장</button>
+      <button class="btn sm" onClick=${() => { const n = Math.min(50, Math.max(0, parseInt(xp, 10) || 0)); setXp(String(n)); db.set(`kids/${kid.id}/limits/focusXp`, n); toast(`${kid.profile.name} 집중 보너스 최대치를 ${n} XP로 저장했어요`, 'Sparkles'); }}>저장</button>
     </div>
   </div>`;
 }

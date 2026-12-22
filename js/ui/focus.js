@@ -14,11 +14,13 @@ export function FocusOverlay({ kid, run, onExit, onDone }) {
 
   const pet = M.activePet(kid);
   const sec = M.timerElapsed(run.tm);
-  const xpAmt = M.focusBonusXp(kid);
+  const safeSec = M.focusSafeElapsed(run.tm);
+  const maxXp = M.focusBonusXp(kid);
+  const earnedXp = M.focusXpFor(safeSec, maxXp);
   const already = M.focusBonusEarned(kid, run.date, run.id);
   const broken = !!run.tm.focusBroken;
-  const canEarn = !already && !broken && !!pet && xpAmt > 0;
-  const ready = sec >= M.MIN_STUDY_SEC;
+  const canEarn = !already && !broken && !!pet && maxXp > 0;
+  const ready = earnedXp > 0;
 
   function armDim() {
     clearTimeout(dimRef.current);
@@ -52,9 +54,10 @@ export function FocusOverlay({ kid, run, onExit, onDone }) {
   }
 
   function finishNow() {
+    const snapSec = M.focusSafeElapsed(run.tm);
     const total = M.stopTimer(kid.id, run.date, run.id);
-    if (canEarn && total >= M.MIN_STUDY_SEC) {
-      const r = M.awardFocusXp(kid.id, run.date, run.id, run.tm.title);
+    if (canEarn && M.focusXpFor(snapSec, maxXp) > 0) {
+      const r = M.awardFocusXp(kid.id, run.date, run.id, run.tm.title, snapSec);
       if (r.ok) {
         sfx('coin'); vibrate(18); celebrate(0.8);
         toast(`집중 보너스! 펫 +${r.gain} XP · 공부 ${M.fmtDur(total)}`, 'Sparkles', 3400);
@@ -96,7 +99,10 @@ export function FocusOverlay({ kid, run, onExit, onDone }) {
 
   const petImg = pet ? E(pet.species.forms[pet.stage]) : E('Sparkles');
   const petName = pet ? petDisplayName(pet) : '펫';
-  const remain = Math.max(0, M.MIN_STUDY_SEC - sec);
+  const secInStep = safeSec % M.FOCUS_MIN_SEC;
+  const remainMin = Math.max(1, Math.ceil((M.FOCUS_MIN_SEC - secInStep) / 60));
+  const nextXp = Math.min(maxXp, earnedXp + M.FOCUS_STEP_XP);
+  const maxed = earnedXp >= maxXp;
 
   return html`<div class=${'focus-ov' + (dim ? ' dim' : '')} onPointerDownCapture=${onWake}>
     <div class="focus-card">
@@ -118,14 +124,14 @@ export function FocusOverlay({ kid, run, onExit, onDone }) {
         </div>
       </div>
 
-      ${xpAmt > 0 && html`<div class=${'focus-bonus ' + (already ? 'done' : broken ? 'lost' : ready ? 'ready' : '')}>
+      ${maxXp > 0 && html`<div class=${'focus-bonus ' + (already ? 'done' : broken ? 'lost' : ready ? 'ready' : '')}>
         <${Emo} name=${already || ready ? 'Sparkles' : broken ? 'Thinking face' : 'Fire'} size=${18} />
         <span>
-          ${already ? `이 숙제의 집중 보너스(+${xpAmt} XP)를 이미 받았어요`
+          ${already ? '이 숙제의 집중 보너스를 이미 받았어요'
             : broken ? '중간에 나가서 이번 숙제는 집중 보너스가 없어요'
             : !pet ? '집중해서 끝까지 풀어 봐요!'
-            : ready ? `집중 보너스 펫 +${xpAmt} XP 준비 완료!`
-            : `${M.fmtDur(remain)} 더 안 건드리고 집중하면 펫 +${xpAmt} XP`}
+            : maxed ? `지금까지 펫 +${earnedXp} XP (최대 ${maxXp} 달성!)`
+            : `지금까지 펫 +${earnedXp} XP · ${remainMin}분 더 하면 +${nextXp} XP (최대 ${maxXp})`}
         </span>
       </div>`}
 
@@ -137,7 +143,7 @@ export function FocusOverlay({ kid, run, onExit, onDone }) {
       </div>`}
 
       ${ask === 'leave' && html`<div class="focus-confirm">
-        <div class="bold" style="color:#B45309">지금 나가면 집중 보너스(+${xpAmt} XP)가 사라져요!</div>
+        <div class="bold" style="color:#B45309">${earnedXp > 0 ? `모은 보너스(+${earnedXp} XP)가 사라져요!` : `지금 나가면 이번 숙제 집중 보너스(최대 +${maxXp} XP)가 사라져요!`}</div>
         <div class="small muted">${petName}가 공부 끝날 때까지 기다리고 있어요. 정말 나갈까요?</div>
         <div class="row" style="gap:8px;margin-top:8px">
           <button class="btn primary grow" onClick=${() => { sfx('tap'); setAsk(null); }}>계속 집중하기</button>
@@ -146,8 +152,8 @@ export function FocusOverlay({ kid, run, onExit, onDone }) {
       </div>`}
 
       ${ask === 'early' && html`<div class="focus-confirm">
-        <div class="bold">아직 2분이 안 됐어요 (${M.fmtDur(sec)})</div>
-        <div class="small muted">${M.fmtDur(remain)}만 더 집중하면 펫 +${xpAmt} XP 보너스를 받아요!</div>
+        <div class="bold">아직 5분이 안 됐어요 (${M.fmtDur(sec)})</div>
+        <div class="small muted">${remainMin}분만 더 집중하면 펫 +${nextXp} XP 보너스를 받아요! (5분 미만 완료 시 0 XP)</div>
         <div class="row" style="gap:8px;margin-top:8px">
           <button class="btn primary grow" onClick=${() => { sfx('tap'); setAsk(null); }}>계속 집중하기</button>
           <button class="btn" onClick=${finishNow}>그냥 정지</button>

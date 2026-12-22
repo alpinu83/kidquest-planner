@@ -167,6 +167,16 @@ function opsToEntries(op) {
 }
 const overlaps = (a, b) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
 
+let serverOffset = 0;
+function syncServerTime(res) {
+  try {
+    const d = res && res.headers && res.headers.get('date');
+    const t = d ? Date.parse(d) : NaN;
+    if (Number.isFinite(t)) serverOffset = t - Date.now();
+  } catch (_) {}
+}
+export const serverNow = () => Date.now() + serverOffset;
+
 async function flush() {
   if (flushing || !family || queue.length === 0) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -196,6 +206,7 @@ async function flush() {
         method: single ? 'PUT' : 'PATCH',
         body: JSON.stringify(single ? queue[0].value : batch)
       });
+      syncServerTime(res);
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) { status = 'denied'; emit(); throw new Error('HTTP ' + res.status); }
         // 잘못된 요청(400 등)은 다시 보내도 계속 실패하므로 버리고 다음 변경을 보냄 (큐 막힘 방지)
