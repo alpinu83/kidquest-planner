@@ -35,6 +35,7 @@ function App() {
   const state = useStore();
   const [route, setRoute] = useState(parseRoute());
   const [pinFor, setPinFor] = useState(null);
+  const [moveNotice, setMoveNotice] = useState(true);
   const [, bumpKid] = useState(0);
   const fam = db.getFamily();
   useEffect(() => {
@@ -91,6 +92,14 @@ function App() {
 
   return html`${view}
     <${PushLostBanner} />
+    ${moveNotice && html`<${Modal} title="Kid Quest → 하루알로 이동!" icon="Rocket" onClose=${() => setMoveNotice(false)}>
+      <div class="stack" style="gap:14px;text-align:center;padding:6px 0">
+        <img src=${E('Rocket')} alt="" width="64" height="64" style="margin:0 auto" />
+        <div style="font-size:21px;font-weight:900;color:var(--text)">Kid Quest → 하루알로 이동!</div>
+        <div class="small muted" style="line-height:1.6">기존 데이터가 모두 <b>하루알</b>로 옮겨졌어요.<br />이제부터는 <b>하루알</b> 앱에서 공부하고 펫을 키워요!</div>
+        <button class="btn primary lg block" onClick=${() => setMoveNotice(false)}>확인</button>
+      </div>
+    <//>`}
     ${pinFor && html`<${PinModal} onClose=${() => setPinFor(null)} onOk=${(remember) => {
       sessionStorage.setItem('kq2_parent', '1');
       if (remember) {
