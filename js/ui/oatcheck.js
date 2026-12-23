@@ -296,7 +296,8 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
     if (unsureKeys.length) msg.push(`글씨가 흐리거나 헷갈리는 ${unsureKeys.length}개는 책 보고 직접 확인 후 다시 채점해요`);
     if (msg.length) { sfx('bad'); toast(msg.join(' · '), 'Thinking face', 4500); }
     else if (ns.bad) { sfx('bad'); vibrate(30); toast(`${fixedN ? `필기 재확인으로 ${fixedN}개 보정 · ` : ''}다시 풀어 볼 문제 ${ns.bad}개! ✗를 눌러 지우고 다시 적어요`, 'Thinking face', 3600); }
-    else if (ns.pass) { sfx('good'); vibrate(15); toast(fixedN ? `필기 재확인으로 ${fixedN}개 보정 · 모두 통과!` : '입력한 문제 모두 통과!', 'Party popper'); }
+    else if (ns.pass && ns.todo > 0) { sfx('good'); vibrate(15); toast(`입력한 ${ns.ok}문제 모두 맞음! 아직 안 푼 ${ns.todo}문제가 남아 있어요`, 'Memo', 3600); }
+    else if (ns.pass) { sfx('good'); vibrate(15); toast(fixedN ? `필기 재확인으로 ${fixedN}개 보정 · 모든 문제 통과!` : '모든 문제 통과! 숙제 완료를 눌러요', 'Party popper'); }
     setBusy(false);
   }
   const dadable = (it) => { const c = q[it.key] || {}; return !(c.st === 'ok' || c.st === 'lock' || c.st === 'chk'); };
@@ -416,6 +417,7 @@ export function OatAnswer({ kid, date, task, sheet, onClose, onPass, onSkip }) {
   return html`<${Modal} title="채점" icon="Memo" wide=${true} keep=${true} onClose=${closeSafe}>
     <div class="stack" style="gap:10px" ref=${box}>
       <div class="small"><b>${task.title}</b> <span class="muted">${sheet.book}</span></div>
+      ${sheet.missingPages && sheet.missingPages.length > 0 && html`<div class="tip small" style="background:#FFFBEB;border-color:#FDE68A"><${Emo} name="Warning" size=${20} /><div><b>${sheet.missingPages.join(', ')}쪽</b>은 정답표가 아직 없어 채점 목록에 나오지 않아요. 이 쪽들은 책에 풀고 부모님께 채점받아요.</div></div>`}
       <div class="tip small"><${Emo} name="Light bulb" size=${20} /><div>책에 푼 답을 그대로 적고 <b>채점</b>을 눌러요. 모두 맞으면 <b>숙제 완료</b>를 눌러요. 틀린 문제는 다시 풀어서 고쳐 적어요. <b>정답은 보여주지 않아요.</b> 채점하면 칸이 잠겨요. 틀린 문제는 <b>✗</b>를 눌러 지우고 다시 적어요. ${MX ? `같은 문제를 ${MX}번 틀리면 아빠가 봐요.` : ''}
         <div class="tiny muted" style="margin-top:4px">${neutral ? '칸마다 답 하나씩 · 분수·대분수·√·제곱은 아래 수식 버튼으로 만들어요 · 한글 답은 [가 한글] · ①은 1, ㉠은 ㄱ · 단위가 있는 답은 단위 버튼으로 단위까지 적어야 맞아요 · 안 푼 문제는 비워 둬요' : '칸마다 답 하나씩 · 분수는 책처럼 분자·분모 칸에 따로 · 부등호는 버튼으로 · ①은 1, ㉠은 ㄱ · 단위가 있는 답은 단위까지 적어야 맞아요 · 안 푼 문제는 비워 둬요'}</div></div></div>
       ${dad && html`<div class="row wrap" style="gap:8px;align-items:center;padding:10px 12px;border:2px solid #15803D;border-radius:12px;background:#F0FDF4">

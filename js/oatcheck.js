@@ -47,9 +47,10 @@ export async function sheetFor(t) {
   const base = sec && typeof sec === 'object' ? sec : a;
   const same = (x, y) => !!x && !!y && JSON.stringify(x) === JSON.stringify(y);
   const blocks = [];
+  const missingPages = [];
   for (const p of info.pages) {
     const tbl = base[`p${p}`];
-    if (!tbl || typeof tbl !== 'object') continue;
+    if (!tbl || typeof tbl !== 'object') { missingPages.push(p); continue; }
     const last = blocks[blocks.length - 1];
     if (last && same(last.tbl, tbl) && last.pages[last.pages.length - 1] === p - 1) { last.pages.push(p); continue; }
     blocks.push({ pages: [p], tbl });
@@ -87,7 +88,7 @@ export async function sheetFor(t) {
     delete b.tbl;
   }
   const secs = Object.keys(a).filter((k) => !/^p\d+$/.test(k) && a[k] && typeof a[k] === 'object');
-  return { book: info.book, part: info.part, sec: sec && typeof sec === 'object' ? O.partKey(info.part) : '', secs, pages: info.pages, blocks };
+  return { book: info.book, part: info.part, sec: sec && typeof sec === 'object' ? O.partKey(info.part) : '', secs, pages: info.pages, missingPages, blocks };
 }
 
 // 저장된 '오늘 푼 번호' 범위 검사: 묶음이 아닌 쪽은 항상 전부, 정답표가 바뀌어 범위가 맞지 않으면 기본값
